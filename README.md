@@ -4,6 +4,24 @@ An AI agent that plans a realistic Saturday outing from your city, neighbourhood
 
 **Live app:** _add URL here_
 
+```mermaid
+flowchart LR
+    U[User: form / free text / refine chat] --> A[Streamlit app]
+    A -->|messages + tool schemas| L[LLM via OpenAI-compatible API<br/>Groq → fallback models]
+    L -->|tool calls| T{Tools}
+    T --> P[parse_preferences]
+    T --> W[get_weather<br/>Open-Meteo + AQI]
+    T --> S[get_activity / food_options<br/>OSM Overpass → Nominatim → curated]
+    T --> E[search_events<br/>Tavily, optional]
+    T --> C[estimate_cost + validate_plan<br/>deterministic rules]
+    T --> Q[ask_clarifying_question]
+    T --> F[submit_final_plan<br/>server re-validation + OSRM + Wikipedia]
+    P & W & S & E & C --> L
+    F --> A
+    Q --> A
+    A --> O[Timeline · map · budget · checklist · .ics / share link]
+```
+
 ## Features
 
 **Input, two ways**
@@ -16,13 +34,32 @@ An AI agent that plans a realistic Saturday outing from your city, neighbourhood
 - Calls tools to search places, food, weather and events, then estimates cost and validates the plan, iterating until it passes.
 - Every stop has **"why it fits you"**, plus **trade-offs**, a **Plan B**, assumptions, and things to check.
 - **Refine in chat**: "make it cheaper", "rain-proof it", "start at 5pm", "totally different plan". Every version is kept and you can switch between them.
-- **Live agent trace**: every tool call with its arguments, result, timing and data source.
+- **Live agent trace**: every tool call with its arguments, result, timing and data source, plus LLM calls, tokens and the model used.
+- **Multi-key, multi-provider fallback**: if a call is rate-limited, the key is rejected, the model is retired or the provider is down, the agent moves to the next route mid-run and carries on: each Groq key → smaller Groq models → OpenRouter free models → any other OpenAI-compatible provider. The trace shows each switch, and the sidebar shows the configured chain.
+- **Built for free-tier limits** (Groq free: 8K tokens/minute and 100 requests/day *per model per key*):
+  - instant failover instead of waiting out a 429;
+  - rate-limited routes are remembered across runs, and the agent waits for a reset only when every route is busy (at most 25 s);
+  - `max_tokens` is sized to fit the per-minute budget;
+  - superseded drafts are trimmed from the history, and place data is kept compact;
+  - weather, activity and food searches run as parallel calls in one step;
+  - malformed tool calls are retried, then routed to another model.
 
 **Output**
 - Timeline with numbered stops, travel legs, opening hours, veg and crowd badges, and Wikipedia blurbs and photos.
 - Weather strip (morning to night), sunset time and air-quality index.
 - Route map with the real road route, plus "Open in Google Maps".
-- Export: 📅 calendar file (.ics), 📝 Markdown, 💬 WhatsApp share, copyable text.
+- 💸 Where the money goes (per stop and per ride) and % of budget used.
+- 🎒 "What to carry", derived from forecast, air quality, stops, transport and group (umbrella, N95, photo ID for museums, mosquito repellent at dusk…).
+- Export: 📅 calendar file (.ics), 📝 Markdown, 💬 WhatsApp share, 🔗 **shareable link** (the plan is compressed into the URL, no database needed), copyable text.
+
+**Comfort**
+- ❓ **Help** dialog in the app: how to use it, how to run it yourself (local, Docker, Streamlit Cloud), getting a free key, troubleshooting.
+- ☀️ / 🌙 **Light and dark themes** with a one-click toggle in the sidebar. Your current plan survives the switch, and the map basemap follows the theme.
+
+**Made for a public demo**
+- 🎲 *Surprise me* button.
+- Identical requests within 30 min replay from cache, trace included, with no LLM tokens spent.
+- Rate limits: 15 plans per visitor per hour, and 40 per 10 minutes across everyone on the server key. Bring-your-own-key users are exempt from the global limit.
 
 ## Integrations (all free)
 
@@ -66,13 +103,30 @@ The deterministic tools keep the model honest: it can only use place ids that a 
 | Plan breaks rules | Bounced to the model (max 2), then shown with warnings |
 | Rate limit / bad key / missing model / malformed tool call | Friendly message + "Try again"; malformed calls are retried |
 
+## Evals
+
+`make eval` (or `python -m evals.run_evals`) runs 7 scenarios against the **real** model and live data and checks properties of each result:
+
+| Scenario | What's checked |
+|---|---|
+| `brief` (the assignment's example) | plan returned · every stop came from a search (no hallucinated venues) · "why it fits" on every item · inside the time window · within budget · no meat-focused or crowded places · ≤ 4 stops · mood parsed as low energy · trade-offs + Plan B |
+| `vague` | asks a clarifying question with 2–4 options |
+| `unknown_city` | asks a clarifying question with 2–4 options |
+| `tiny_budget` (₹150, Mumbai) | plan basics · stays within the tiny budget · veg respected |
+| `family_metro` (Delhi, 4 people) | plan basics · no bars · ≥ 2 stops · parsed transport = metro and group = 4 |
+| `no_alcohol_nightlife` (Pune) | plan basics · no bars despite "nightlife" · within budget |
+| `area_walk` (Indiranagar) | plan basics · within budget · walking parsed |
+
+Results go to `evals/results.md`. Use `--model` to compare models, `--repeat 3` to measure consistency, and `--only brief vague` to run a subset.
+
 ## Run locally
 
 ```bash
 make setup        # venv + deps
-make secrets      # creates .streamlit/secrets.toml; paste your Groq key (free: console.groq.com/keys)
+make secrets      # creates .streamlit/secrets.toml; paste your Groq key (free: console.groq.com/keys). A .env file works too (see .env.example)
 make run          # http://localhost:8501
-make test         # 14 offline tests (no network, no LLM)
+make test         # 27 offline tests (no network, no LLM)
+make eval         # live evals against the real model (needs a key)
 ```
 
 ## Deploy (pick one)
@@ -99,6 +153,10 @@ The container honours `$PORT`.
 | `LLM_API_KEY` (or `GROQ_API_KEY`) | — |
 | `LLM_BASE_URL` | `https://api.groq.com/openai/v1` |
 | `LLM_MODEL` | `openai/gpt-oss-120b` |
+| `LLM_FALLBACK_MODELS` | `openai/gpt-oss-20b,qwen/qwen3.8-27b` (Groq only) |
+| `LLM_API_KEY_2`, `LLM_API_KEY_3` … (or `LLM_API_KEYS=a,b,c`) | extra keys for the same provider. Use separate accounts: keys in one Groq account share its limits |
+| `OPENROUTER_API_KEY` / `OPENROUTER_MODELS` | OpenRouter fallback, free `:free` tool-calling models by default |
+| `FALLBACK_BASE_URL` / `FALLBACK_API_KEY` / `FALLBACK_MODEL` | any other OpenAI-compatible provider as the last resort |
 | `TAVILY_API_KEY` | — (optional, enables live events) |
 
 To use OpenRouter instead, set `LLM_BASE_URL=https://openrouter.ai/api/v1` and pick any tool-calling model.
@@ -115,6 +173,9 @@ agent/tools.py      Tool schemas + implementations
 agent/planning.py   Opening-hours parser, travel/cost maths, validation rules
 agent/places.py     OSM categories, Overpass/Nominatim search, ranking, fallback data
 agent/integrations.py  OSRM, Wikipedia, air quality, Tavily, Google Maps links
+agent/checklist.py  "What to carry" rules
+ui/share_link.py    Plan ⇄ compressed URL token (size-capped, validated)
+evals/run_evals.py  Live scenario evals with property checks
 agent/geo.py        Geocoding, weather, HTTP clients with caching + rate limiting
 tests/              Offline pytest suite (scripted fake LLM + network stubs)
 ```

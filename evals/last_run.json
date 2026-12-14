@@ -1,0 +1,190 @@
+[
+ {
+  "scenario": "brief",
+  "outcome": "error",
+  "passed": 1,
+  "total": 10,
+  "checks": {
+   "is_plan": false,
+   "places_are_real": false,
+   "why_for_every_item": false,
+   "within_window": false,
+   "has_tradeoffs_and_plan_b": false,
+   "within_budget_x1.1": false,
+   "no_meat_focused": false,
+   "no_high_crowd": false,
+   "at_most_4_stops": false,
+   "parsed_energy=low": true
+  },
+  "secs": 230.1,
+  "llm_calls": 9,
+  "tokens": 36592,
+  "tools": [
+   "parse_preferences",
+   "get_weather",
+   "get_activity_options",
+   "get_food_options",
+   "estimate_cost",
+   "validate_plan",
+   "estimate_cost",
+   "validate_plan"
+  ],
+  "model": "qwen/qwen3.8-27b",
+  "error": "Groq error 413. Try again in a moment."
+ },
+ {
+  "scenario": "vague",
+  "outcome": "error",
+  "passed": 0,
+  "total": 2,
+  "checks": {
+   "is_clarify": false,
+   "asks_with_options": false
+  },
+  "secs": 0.8,
+  "llm_calls": 0,
+  "tokens": 0,
+  "tools": [],
+  "model": "openai/gpt-oss-120b",
+  "error": "The model request failed: Error code: 400 - Tool call validation failed: tool call validation failed: parameters for tool parse_preferences did not match schema: errors: [`/budget`: expected string, but got null, `/city`: expected string, but got null, `/constraints`: expected array, but got null, `/group_size`: expected integer, but got null, `/interests`: expected array, but got null, `/mood`: expected string, but got null, `/transport`: expected string, but got null, `/area`: expected string, but got null, `/available_time`: expected string, but got null, `/group_type`: expected string, but got null, `/pace`: expected string, but got null, `/start_time`: expected string, but got null]"
+ },
+ {
+  "scenario": "unknown_city",
+  "outcome": "clarify",
+  "passed": 2,
+  "total": 2,
+  "checks": {
+   "is_clarify": true,
+   "asks_with_options": true
+  },
+  "secs": 5.7,
+  "llm_calls": 2,
+  "tokens": 3643,
+  "tools": [
+   "parse_preferences",
+   "ask_clarifying_question"
+  ],
+  "model": "openai/gpt-oss-120b",
+  "error": null
+ },
+ {
+  "scenario": "tiny_budget",
+  "outcome": "plan",
+  "passed": 8,
+  "total": 8,
+  "checks": {
+   "is_plan": true,
+   "places_are_real": true,
+   "why_for_every_item": true,
+   "within_window": true,
+   "has_tradeoffs_and_plan_b": true,
+   "within_budget_x1.35": true,
+   "no_meat_focused": true,
+   "parsed_budget_inr=150": true
+  },
+  "secs": 50.5,
+  "llm_calls": 6,
+  "tokens": 17651,
+  "tools": [
+   "parse_preferences",
+   "get_weather",
+   "get_activity_options",
+   "get_food_options",
+   "estimate_cost",
+   "submit_final_plan"
+  ],
+  "model": "openai/gpt-oss-20b",
+  "error": null
+ },
+ {
+  "scenario": "family_metro",
+  "outcome": "error",
+  "passed": 2,
+  "total": 9,
+  "checks": {
+   "is_plan": false,
+   "places_are_real": false,
+   "why_for_every_item": false,
+   "within_window": false,
+   "has_tradeoffs_and_plan_b": false,
+   "no_bars": false,
+   "at_least_2_stops": false,
+   "parsed_transport=public": true,
+   "parsed_group_size=4": true
+  },
+  "secs": 209.0,
+  "llm_calls": 10,
+  "tokens": 41629,
+  "tools": [
+   "parse_preferences",
+   "get_weather",
+   "get_activity_options",
+   "get_food_options",
+   "estimate_cost",
+   "validate_plan",
+   "validate_plan",
+   "estimate_cost",
+   "validate_plan",
+   "submit_final_plan"
+  ],
+  "model": "openai/gpt-oss-20b",
+  "error": "The agent hit its 10-step limit without finishing. Try simpler constraints."
+ },
+ {
+  "scenario": "no_alcohol_nightlife",
+  "outcome": "error",
+  "passed": 0,
+  "total": 7,
+  "checks": {
+   "is_plan": false,
+   "places_are_real": false,
+   "why_for_every_item": false,
+   "within_window": false,
+   "has_tradeoffs_and_plan_b": false,
+   "no_bars": false,
+   "within_budget_x1.1": false
+  },
+  "secs": 75.2,
+  "llm_calls": 7,
+  "tokens": 20441,
+  "tools": [
+   "parse_preferences",
+   "get_weather",
+   "get_activity_options",
+   "get_activity_options",
+   "get_food_options",
+   "get_activity_options",
+   "get_activity_options"
+  ],
+  "model": "openai/gpt-oss-20b",
+  "error": "The model request failed: Error code: 400 - Failed to parse tool call arguments as JSON"
+ },
+ {
+  "scenario": "area_walk",
+  "outcome": "error",
+  "passed": 1,
+  "total": 7,
+  "checks": {
+   "is_plan": false,
+   "places_are_real": false,
+   "why_for_every_item": false,
+   "within_window": false,
+   "has_tradeoffs_and_plan_b": false,
+   "within_budget_x1.1": false,
+   "parsed_transport=walk": true
+  },
+  "secs": 73.7,
+  "llm_calls": 6,
+  "tokens": 17343,
+  "tools": [
+   "parse_preferences",
+   "get_weather",
+   "get_activity_options",
+   "get_food_options",
+   "estimate_cost",
+   "validate_plan"
+  ],
+  "model": "qwen/qwen3.8-27b",
+  "error": "The model request failed: Error code: 400 - tool call validation failed: attempted to call tool 'validate none' which was not in request.tools"
+ }
+]

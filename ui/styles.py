@@ -1,7 +1,7 @@
 CSS = """
 <style>
-:root { --sun: #F2994A; --rose: #EB5757; --ink: #1f2430; --muted: #6b7280; --card: rgba(255,255,255,0.04); }
-.block-container { padding-top: 1.6rem; max-width: 1400px; }
+:root { --sun: #F2994A; --rose: #EB5757; --ink: #1f2430; --muted: #8a8f9c; --card: rgba(255,255,255,0.04); }
+.block-container { padding-top: 3.4rem; max-width: 1400px; }
 .hero {
   padding: 1.4rem 1.6rem; border-radius: 18px; margin-bottom: 1rem; color: #fff;
   background: linear-gradient(120deg, #F2994A 0%, #EB5757 55%, #9B51E0 100%);
@@ -38,6 +38,13 @@ CSS = """
 .panel { border: 1px solid rgba(128,128,128,.25); border-radius: 14px; padding: .8rem 1rem; height: 100%; }
 .panel h4 { margin: 0 0 .4rem; }
 .trace-line { font-size: .86rem; margin: .12rem 0; }
+.bars { margin: .2rem 0 .8rem; }
+.bar-row { display: grid; grid-template-columns: minmax(0, 1.3fr) 2fr auto; gap: .5rem; align-items: center; margin: .3rem 0; font-size: .85rem; }
+.bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-track { background: rgba(128,128,128,.15); border-radius: 6px; height: 12px; overflow: hidden; }
+.bar { height: 100%; border-radius: 6px; background: linear-gradient(90deg, #F2994A, #EB5757); }
+.bar.travel { background: linear-gradient(90deg, #56CCF2, #2F80ED); }
+.bar-val { font-variant-numeric: tabular-nums; opacity: .85; }
 .empty { text-align: center; padding: 2.2rem 1rem; border: 2px dashed rgba(128,128,128,.3); border-radius: 18px; color: var(--muted); }
 .empty .big { font-size: 2.6rem; }
 </style>

@@ -1,4 +1,8 @@
-"""Rendering of a finished plan. All model-written text is HTML-escaped before it goes into custom HTML."""
+"""Rendering of a finished plan.
+
+Plans can come from the model or from a shared link (i.e. anyone), so every value placed into custom HTML is
+escaped with `e()` and every URL passes through `safe_url()`.
+"""
 from __future__ import annotations
 
 from html import escape
@@ -6,7 +10,9 @@ from html import escape
 import pydeck as pdk
 import streamlit as st
 
-from . import exports
+from agent.checklist import packing_list
+
+from . import exports, share_link, theme
 
 MODE_ICON = {"walk": "🚶", "auto": "🛺", "cab": "🚕", "metro/bus": "🚇", "drive": "🚗"}
 SKY_ICON = {"clear": "☀️", "partly cloudy": "⛅", "fog": "🌫️", "rain": "🌧️", "snow": "❄️", "thunderstorm": "⛈️", "mixed": "🌤️"}
@@ -17,13 +23,21 @@ CAT_ICON = {
 }
 
 
+def e(v) -> str:
+    return escape(str(v))
+
+
+def safe_url(url) -> str | None:
+    return url if isinstance(url, str) and url.startswith(("https://", "http://")) else None
+
+
 def chips(items: list[tuple[str, str]]) -> str:
-    return '<div class="chips">' + "".join(f'<span class="chip {cls}">{escape(text)}</span>' for text, cls in items if text) + "</div>"
+    return '<div class="chips">' + "".join(f'<span class="chip {e(cls)}">{e(text)}</span>' for text, cls in items if text) + "</div>"
 
 
 def header(plan: dict):
     prefs = plan.get("prefs") or {}
-    st.markdown(f"### {escape(plan.get('title') or 'Your Saturday')}")
+    st.markdown(f"### {e(plan.get('title') or 'Your Saturday')}")
     where = plan.get("city") or ""
     if plan.get("area"):
         where = f"{plan['area']}, {where}"
@@ -33,8 +47,8 @@ def header(plan: dict):
         (f"🙂 {prefs.get('mood')}" if prefs.get("mood") else "", ""),
         (f"⚡ {prefs.get('pace')} pace" if prefs.get("pace") else "", ""),
         (f"{MODE_ICON.get({'public': 'metro/bus', 'own': 'drive'}.get(prefs.get('transport'), prefs.get('transport')), '🛺')} {prefs.get('transport')}" if prefs.get("transport") else "", ""),
-        (f"👥 {prefs.get('group_size')} · {prefs.get('group_type') or ''}" if prefs.get("group_size", 1) > 1 else "", ""),
-    ] + [(f"✓ {x.replace('_', ' ')}", "good") for x in prefs.get("constraints") or []]
+        (f"👥 {prefs.get('group_size')} · {prefs.get('group_type') or ''}" if (prefs.get("group_size") or 1) != 1 else "", ""),
+    ] + [(f"✓ {str(x).replace('_', ' ')}", "good") for x in prefs.get("constraints") or []]
     st.markdown(chips(c), unsafe_allow_html=True)
     if plan.get("summary"):
         st.write(plan["summary"])
@@ -46,13 +60,13 @@ def weather_strip(plan: dict):
         return
     cells = []
     for name, b in (w.get("blocks") or {}).items():
-        cells.append(f"<div>{SKY_ICON.get(b['sky'], '🌤️')} <b>{b['temp_c']}°C</b><br>{name} · rain {b['rain_pct']}%</div>")
+        cells.append(f"<div>{SKY_ICON.get(b.get('sky'), '🌤️')} <b>{e(b.get('temp_c'))}°C</b><br>{e(name)} · rain {e(b.get('rain_pct'))}%</div>")
     if w.get("sunset"):
-        cells.append(f"<div>🌇 <b>{w['sunset']}</b><br>sunset</div>")
+        cells.append(f"<div>🌇 <b>{e(w['sunset'])}</b><br>sunset</div>")
     aq = w.get("air_quality")
     if aq:
         val = aq.get("us_aqi_max_daytime", aq.get("us_aqi_now"))
-        cells.append(f"<div>🫁 <b>AQI {val}</b><br>{escape(aq.get('label', ''))}{' (now)' if 'us_aqi_now' in aq else ''}</div>")
+        cells.append(f"<div>🫁 <b>AQI {e(val)}</b><br>{e(aq.get('label', ''))}{' (now)' if 'us_aqi_now' in aq else ''}</div>")
     st.markdown('<div class="wx">' + "".join(cells) + "</div>", unsafe_allow_html=True)
 
 
@@ -76,17 +90,18 @@ def timeline(plan: dict):
         leg = it.get("travel_in")
         if leg:
             routed = " · road route" if leg.get("routed") else ""
-            html.append(f'<div class="leg">{MODE_ICON.get(leg["mode"], "➡️")} {escape(leg["mode"])} · {leg["km"]} km · ~{leg["minutes"]} min · ₹{leg["cost_inr"]}{routed}</div>')
+            html.append(f'<div class="leg">{MODE_ICON.get(leg.get("mode"), "➡️")} {e(leg.get("mode"))} · {e(leg.get("km"))} km · ~{e(leg.get("minutes"))} min · ₹{e(leg.get("cost_inr"))}{routed}</div>')
         n += 1 if p else 0
         label = str(n) if p else "•"
-        title = escape(it["title"])
+        title = e(it.get("title", ""))
         if p:
-            title += f' · <a href="{escape(p["maps_url"])}" target="_blank">{escape(p["name"])}</a>'
-        elif it.get("link"):
-            title += f' · <a href="{escape(it["link"])}" target="_blank">event link ↗</a>'
+            url = safe_url(p.get("maps_url"))
+            title += f' · <a href="{e(url)}" target="_blank">{e(p.get("name"))}</a>' if url else f" · {e(p.get('name'))}"
+        elif safe_url(it.get("link")):
+            title += f' · <a href="{e(it["link"])}" target="_blank">event link ↗</a>'
         meta = []
         if p:
-            meta.append((f"{CAT_ICON.get(p['category'], '📍')} {p['category'].replace('_', ' ')}", ""))
+            meta.append((f"{CAT_ICON.get(p.get('category'), '📍')} {str(p.get('category', '')).replace('_', ' ')}", ""))
             if p.get("area"):
                 meta.append((p["area"], ""))
             if p.get("veg") in ("veg_only", "veg_options"):
@@ -101,16 +116,16 @@ def timeline(plan: dict):
         wiki = (p or {}).get("wiki")
         wiki_html = ""
         if wiki:
-            img = f'<img src="{escape(wiki["image"])}" alt="">' if wiki.get("image") else ""
-            more = f' <a href="{escape(wiki["url"])}" target="_blank">Wikipedia ↗</a>' if wiki.get("url") else ""
-            wiki_html = f'<div class="wiki">{img}<div>{escape(wiki["extract"])}{more}</div></div>'
+            img = f'<img src="{e(safe_url(wiki.get("image")))}" alt="">' if safe_url(wiki.get("image")) else ""
+            more = f' <a href="{e(safe_url(wiki.get("url")))}" target="_blank">Wikipedia ↗</a>' if safe_url(wiki.get("url")) else ""
+            wiki_html = f'<div class="wiki">{img}<div>{e(wiki.get("extract", ""))}{more}</div></div>'
         html.append(
             f'<div class="stop{"" if p else " generic"}" data-n="{label}">'
-            f'<div class="time">{escape(it["start"])} – {escape(it["end"])}</div>'
+            f'<div class="time">{e(it.get("start"))} – {e(it.get("end"))}</div>'
             f'<div class="title">{title}</div>'
             f"{chips(meta)}"
-            + (f'<div class="desc">{escape(it["description"])}</div>' if it.get("description") else "")
-            + f'<div class="why">💡 <b>Why it fits you:</b> {escape(it["why_it_fits"])}</div>'
+            + (f'<div class="desc">{e(it["description"])}</div>' if it.get("description") else "")
+            + f'<div class="why">💡 <b>Why it fits you:</b> {e(it.get("why_it_fits", ""))}</div>'
             f"{wiki_html}</div>"
         )
     html.append("</div>")
@@ -120,20 +135,20 @@ def timeline(plan: dict):
 def tradeoffs_and_plan_b(plan: dict):
     c1, c2 = st.columns(2)
     with c1:
-        items = "".join(f"<li>{escape(x)}</li>" for x in plan.get("tradeoffs") or []) or "<li>None worth flagging.</li>"
+        items = "".join(f"<li>{e(x)}</li>" for x in plan.get("tradeoffs") or []) or "<li>None worth flagging.</li>"
         st.markdown(f'<div class="panel"><h4>⚖️ Trade-offs</h4><ul>{items}</ul></div>', unsafe_allow_html=True)
     with c2:
         pb = plan.get("plan_b") or {}
         st.markdown(
-            f'<div class="panel"><h4>☔ Plan B</h4><p><b>If</b> {escape(pb.get("if", "—"))}</p><p><b>Then</b> {escape(pb.get("then", "—"))}</p></div>',
+            f'<div class="panel"><h4>☔ Plan B</h4><p><b>If</b> {e(pb.get("if", "—"))}</p><p><b>Then</b> {e(pb.get("then", "—"))}</p></div>',
             unsafe_allow_html=True,
         )
     if plan.get("assumptions") or plan.get("warnings"):
         with st.expander(f"🔎 Assumptions & things to check ({len(plan.get('assumptions', [])) + len(plan.get('warnings', []))})"):
             for a in plan.get("assumptions", []):
-                st.markdown(f"- 🤔 {a}")
+                st.text(f"🤔 {a}")
             for w in plan.get("warnings", []):
-                st.markdown(f"- ⚠️ {w}")
+                st.text(f"⚠️ {w}")
 
 
 def route_map(plan: dict):
@@ -155,12 +170,48 @@ def route_map(plan: dict):
     span = max(max(p["lat"] for p in pts) - min(p["lat"] for p in pts), max(p["lon"] for p in pts) - min(p["lon"] for p in pts))
     zoom = 14 if span < 0.01 else 13 if span < 0.03 else 12 if span < 0.07 else 11
     st.pydeck_chart(
-        pdk.Deck(layers=layers, initial_view_state=pdk.ViewState(latitude=lat, longitude=lon, zoom=zoom), tooltip={"text": "{n}. {name}"}, map_provider="carto", map_style=pdk.map_styles.CARTO_LIGHT),
+        pdk.Deck(layers=layers, initial_view_state=pdk.ViewState(latitude=lat, longitude=lon, zoom=zoom), tooltip={"text": "{n}. {name}"}, map_provider="carto", map_style=pdk.map_styles.CARTO_DARK if theme.is_dark() else pdk.map_styles.CARTO_LIGHT),
         height=430,
     )
     st.caption("Route: " + ("real road route (OSRM)" if plan.get("route_geometry") else "straight lines between stops") + " · Map data © OpenStreetMap")
-    if plan.get("route_url"):
+    if safe_url(plan.get("route_url")):
         st.link_button("🧭 Open full route in Google Maps", plan["route_url"])
+
+
+def cost_breakdown(plan: dict):
+    rows = []
+    for it in plan["items"]:
+        leg = it.get("travel_in")
+        if leg and leg.get("cost_inr"):
+            rows.append((f"{MODE_ICON.get(leg.get('mode'), '➡️')} to {(it.get('place') or {}).get('name', '')}", leg["cost_inr"], "travel"))
+        if it.get("est_cost_inr"):
+            rows.append((f"{CAT_ICON.get((it.get('place') or {}).get('category'), '📍')} {it.get('title', '')}", it["est_cost_inr"], "place"))
+    st.markdown("##### 💸 Where the money goes")
+    if not rows:
+        st.caption("Everything in this plan is free. 🎉")
+        return
+    top = max(v for _, v, _ in rows) or 1
+    html = ['<div class="bars">']
+    for label, val, kind in rows:
+        pct = max(3, round(100 * val / top))
+        html.append(f'<div class="bar-row"><div class="bar-label">{e(label)}</div>'
+                    f'<div class="bar-track"><div class="bar {e(kind)}" style="width:{pct}%"></div></div><div class="bar-val">₹{e(val)}</div></div>')
+    html.append("</div>")
+    st.markdown("".join(html), unsafe_allow_html=True)
+    budget = plan.get("budget_inr")
+    if budget:
+        pct = round(100 * plan["totals"]["total_inr"] / budget)
+        st.progress(min(pct, 100) / 100, text=f"{pct}% of your ₹{budget:,} budget" + (" ⚠️ over budget" if pct > 100 else ""))
+
+
+def checklist(plan: dict):
+    items = packing_list(plan)
+    if not items:
+        return
+    st.markdown("##### 🎒 What to carry")
+    cols = st.columns(2)
+    for k, x in enumerate(items):
+        cols[k % 2].markdown(f"{x['icon']} **{e(x['item'])}** · <span style='opacity:.7'>{e(x['why'])}</span>", unsafe_allow_html=True)
 
 
 def share(plan: dict, key: str = "share"):
@@ -169,6 +220,11 @@ def share(plan: dict, key: str = "share"):
     c1.download_button("📅 Add to calendar (.ics)", exports.to_ics(plan), file_name=f"{safe}.ics", mime="text/calendar", width="stretch", key=f"{key}-ics")
     c2.download_button("📝 Download as Markdown", exports.to_markdown(plan), file_name=f"{safe}.md", mime="text/markdown", width="stretch", key=f"{key}-md")
     c3.link_button("💬 Share on WhatsApp", exports.whatsapp_url(plan), width="stretch")
+    token = share_link.encode(plan)
+    if token:
+        base = (getattr(st.context, "url", None) or "").split("?")[0]
+        st.caption("🔗 Shareable link (opens this exact plan, no login needed):")
+        st.code(f"{base}?plan={token}" if base else f"?plan={token}", language=None, wrap_lines=True)
     st.caption("Copy & paste:")
     st.code(exports.to_share_text(plan), language=None)
 
@@ -181,6 +237,11 @@ def render(plan: dict, key: str = "plan"):
     with tab_it:
         timeline(plan)
         tradeoffs_and_plan_b(plan)
+        c1, c2 = st.columns([3, 2])
+        with c1:
+            cost_breakdown(plan)
+        with c2:
+            checklist(plan)
     with tab_map:
         route_map(plan)
     with tab_share:

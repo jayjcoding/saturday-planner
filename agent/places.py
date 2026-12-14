@@ -45,7 +45,8 @@ INTEREST_MAP: dict[str, list[str]] = {
     "relax": ["park", "gallery"], "photography": ["heritage", "park"],
 }
 DEFAULT_ACTIVITY_CATS = ["park", "museum", "gallery"]
-FOOD_CATS = ["cafe", "restaurant", "street_food", "dessert"]
+FOOD_CATS = ["cafe", "restaurant", "street_food"]
+MAX_ACTIVITY_CATS = 4  # each category is ~1 Nominatim request (1 req/s) when Overpass is down
 
 MEAT_CUISINES = {"steak_house", "barbecue", "bbq", "seafood", "chicken", "kebab", "fish", "burger", "wings", "mughlai", "biryani"}
 VEG_FRIENDLY_CUISINES = {"vegetarian", "vegan", "south_indian", "indian", "udupi", "gujarati", "rajasthani", "jain", "cafe", "coffee_shop", "dessert", "ice_cream", "pizza", "italian", "bakery"}
@@ -54,15 +55,20 @@ FALLBACK_DIR = Path(__file__).resolve().parent.parent / "data" / "fallback"
 
 
 def interests_to_categories(interests: list[str]) -> list[str]:
-    cats: list[str] = []
+    """Round-robin across interests so each one gets its best category before any gets a second."""
+    per_interest: list[list[str]] = []
     for i in interests:
         word = i.strip().lower()
         for k in (word, word.rstrip("s"), word + "s"):
             if k in INTEREST_MAP:
-                cats += INTEREST_MAP[k]
+                per_interest.append(INTEREST_MAP[k])
                 break
-    out = list(dict.fromkeys(cats))
-    return out or DEFAULT_ACTIVITY_CATS
+    out: list[str] = []
+    for rank in range(max((len(x) for x in per_interest), default=0)):
+        for cats in per_interest:
+            if rank < len(cats) and cats[rank] not in out:
+                out.append(cats[rank])
+    return out[:MAX_ACTIVITY_CATS] or DEFAULT_ACTIVITY_CATS
 
 
 def _veg_status(tags: dict) -> str:
@@ -132,8 +138,8 @@ def _make_place(pid: str, name: str, cat: str, lat: float, lon: float, tags: dic
 
 
 NOMINATIM_PHRASES: dict[str, list[str]] = {
-    "park": ["park", "garden"], "nature": ["lake", "nature reserve"], "museum": ["museum"],
-    "gallery": ["art gallery", "arts centre"], "heritage": ["monument"], "theatre": ["theatre"],
+    "park": ["park", "garden"], "nature": ["lake"], "museum": ["museum"],
+    "gallery": ["art gallery"], "heritage": ["monument"], "theatre": ["theatre"],
     "live_music": ["music venue"], "pub": ["pub"], "bookshop": ["book shop"], "library": ["library"],
     "cinema": ["cinema"], "games": ["bowling alley"], "market": ["marketplace"], "mall": ["mall"],
     "sports": ["sports centre"], "cafe": ["cafe"], "restaurant": ["restaurant"],

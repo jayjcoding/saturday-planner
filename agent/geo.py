@@ -13,8 +13,8 @@ from .config import USER_AGENT
 
 HEADERS = {"User-Agent": USER_AGENT}
 OVERPASS_ENDPOINTS = [
-    ("https://overpass-api.de/api/interpreter", 5),
-    ("https://overpass.kumi.systems/api/interpreter", 4),
+    ("https://overpass-api.de/api/interpreter", 4),
+    ("https://overpass.kumi.systems/api/interpreter", 3),
 ]
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 

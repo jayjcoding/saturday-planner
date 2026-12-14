@@ -23,9 +23,10 @@ def _patch_model(monkeypatch):
 
 
 def test_app_renders_plan_and_refines(offline, monkeypatch):
-    monkeypatch.setenv("LLM_API_KEY", "test")
     _patch_model(monkeypatch)
-    at = AppTest.from_file(APP, default_timeout=60).run()
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.secrets["LLM_API_KEY"] = "test"
+    at.run()
     assert not at.exception
     [b for b in at.button if "Brief example" in b.label][0].click().run()
     assert not at.exception, at.exception
@@ -40,6 +41,9 @@ def test_app_renders_plan_and_refines(offline, monkeypatch):
 def test_app_without_key_shows_hint(monkeypatch):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    from agent import config
+
+    monkeypatch.setattr(config, "_get", lambda name, default=None: None if "KEY" in name else default)
     at = AppTest.from_file(APP, default_timeout=30).run()
     assert not at.exception
     assert any("No LLM key" in w.value for w in at.warning)

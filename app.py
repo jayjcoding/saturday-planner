@@ -1,7 +1,13 @@
 """Perfect Saturday Planner: Streamlit UI."""
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
+import random
+import threading
+import time as _time
+from collections import deque
 from datetime import time, timedelta
 from html import escape
 
@@ -11,7 +17,8 @@ from agent.config import PROVIDERS, load_settings
 from agent.geo import next_saturday
 from agent.loop import new_conversation, run_agent
 from agent.tools import ToolContext
-from ui import plan_view
+from ui import plan_view, share_link, theme
+from ui.help import show_help
 from ui.styles import CSS
 
 st.set_page_config(page_title="Perfect Saturday Planner", page_icon="🌤️", layout="wide")
@@ -24,6 +31,9 @@ CONSTRAINTS = ["🥦 vegetarian", "🌱 vegan", "🤫 avoid crowded places", "�
 PACE = {"🐢 Relaxed": "relaxed", "⚖️ Balanced": "balanced", "🚀 Packed": "packed"}
 TRANSPORT = {"🛺 Auto/cab": "auto", "🚇 Metro/bus": "public", "🚗 Own vehicle": "own", "🚶 Walk": "walk"}
 GROUP = {"🧍 Solo": "solo", "💑 Couple": "couple", "👯 Friends": "friends", "👨‍👩‍👧 Family": "family"}
+SESSION_LIMIT = (15, 3600)   # runs per session per hour
+GLOBAL_LIMIT = (40, 600)     # runs across all visitors per 10 min on the server's key (BYOK users are exempt)
+CACHE_TTL = 30 * 60          # identical requests replay from cache for 30 min
 REFINE = ["💸 Make it cheaper", "🐢 More relaxed", "🌧️ Rain-proof it", "🍽️ Better food stop", "🔀 Totally different plan"]
 
 PRESETS = {
@@ -39,6 +49,20 @@ PRESETS = {
 }
 
 
+def surprise() -> dict:
+    """A random but sensible Saturday, for the 🎲 button."""
+    city = random.choice(["Bangalore", "Mumbai", "Delhi", "Pune", "Hyderabad", "Chennai", "Kolkata", "Jaipur"])
+    start = random.choice([10, 11, 14, 15, 16, 17])
+    return {"structured": {
+        "city": city, "budget": random.choice([500, 800, 1200, 1500, 2000, 3000]),
+        "available_time": f"{start}:00-{min(start + random.choice([3, 4, 5]), 22)}:00", "start_time": f"{start}:00",
+        "mood": random.choice(["curious and up for anything", "chill, want to unwind", "energetic", "a bit tired but social", "romantic"]),
+        "interests": random.sample(["food", "music", "walks", "art", "history", "books", "nature", "games", "theatre"], k=random.choice([2, 3])),
+        "constraints": random.sample(["vegetarian", "avoid crowded places", "no alcohol", "nothing too far"], k=random.choice([0, 1, 2])),
+        "pace": random.choice(["relaxed", "balanced", "packed"]),
+    }}
+
+
 def strip_icon(label: str) -> str:
     return label.split(" ", 1)[1] if " " in label else label
 
@@ -48,11 +72,61 @@ ss = st.session_state
 for k, v in {"conv": None, "ctx": None, "trace": [], "outcome": None, "pending": None, "plans": [], "view": None,
              "byok": {}, "refine": None, "elapsed": 0.0}.items():
     ss.setdefault(k, v)
-settings = load_settings(ss.byok)
+RESTORE_KEYS = ("conv", "ctx", "trace", "outcome", "plans", "view", "byok", "elapsed", "usage")
 
 
 def start_run(payload: dict):
     ss.pending = payload
+
+
+def start_surprise():
+    ss.pending = surprise()
+
+
+@st.cache_resource
+def shared_state() -> dict:
+    """Process-wide state shared by all visitors: global rate limit + response cache."""
+    return {"runs": deque(), "cache": {}, "lock": threading.Lock(), "theme_stash": {}}
+
+
+def rate_limit_message() -> str | None:
+    now = _time.time()
+    ss.run_times = [t for t in ss.get("run_times", []) if now - t < SESSION_LIMIT[1]]
+    if len(ss.run_times) >= SESSION_LIMIT[0]:
+        return f"You've planned {SESSION_LIMIT[0]} Saturdays in the last hour 🙂 Take a break, or add your own free key in the sidebar."
+    if not settings.byok:
+        sh = shared_state()
+        with sh["lock"]:
+            while sh["runs"] and now - sh["runs"][0] > GLOBAL_LIMIT[1]:
+                sh["runs"].popleft()
+            if len(sh["runs"]) >= GLOBAL_LIMIT[0]:
+                return "The demo is busy (shared free LLM quota). Try again in a few minutes, or add your own free Groq key in the sidebar."
+            sh["runs"].append(now)
+    ss.run_times.append(now)
+    return None
+
+
+def cache_key(message: str, day) -> str:
+    raw = json.dumps([message, str(day), settings.base_url, settings.model, bool(settings.tavily_api_key)], ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def cache_get(key: str) -> dict | None:
+    sh = shared_state()
+    with sh["lock"]:
+        hit = sh["cache"].get(key)
+        if hit and _time.time() - hit["t"] < CACHE_TTL:
+            return copy.deepcopy(hit)
+    return None
+
+
+def cache_put(key: str):
+    sh = shared_state()
+    with sh["lock"]:
+        if len(sh["cache"]) > 200:
+            sh["cache"].clear()
+        sh["cache"][key] = copy.deepcopy({"t": _time.time(), "trace": ss.trace, "outcome": ss.outcome, "conv": ss.conv,
+                                          "ctx": ss.ctx, "elapsed": ss.elapsed, "usage": ss.get("usage")})
 
 
 def user_message(payload: dict) -> str:
@@ -78,10 +152,16 @@ def fmt_event(ev: dict) -> str | None:
     return None
 
 
-def run_and_rerun(container):
-    import time as _t
+theme.restore(shared_state()["theme_stash"])
+settings = load_settings(ss.byok)
 
-    t0 = _t.time()
+
+def run_and_rerun(container, key: str | None = None):
+    blocked = rate_limit_message()
+    if blocked:
+        ss.outcome = {"type": "error", "message": blocked}
+        st.rerun()
+    t0 = _time.time()
     with container.status("🤖 Planning…", expanded=True) as status:
         for line in ss.trace:
             status.markdown(line, unsafe_allow_html=True)
@@ -97,17 +177,23 @@ def run_and_rerun(container):
 
         outcome = run_agent(settings, ss.ctx, ss.conv, emit)
         ss.outcome = outcome
-        ss.elapsed = _t.time() - t0
+        ss.elapsed = _time.time() - t0
+        ss.usage = {**(outcome.get("usage") or {}), "model": outcome.get("route") or outcome.get("model")}
         if outcome["type"] == "plan":
             ss.plans.append(outcome["plan"])
             ss.view = len(ss.plans) - 1
         label = {"plan": "✅ Plan ready", "clarify": "❓ Need one detail", "error": "❌ Stopped"}[outcome["type"]]
         status.update(label=label, state="error" if outcome["type"] == "error" else "complete", expanded=False)
+    if key and outcome["type"] in ("plan", "clarify"):
+        cache_put(key)
     st.rerun()
 
 
 # ----------------------------- sidebar -----------------------------
 with st.sidebar:
+    theme.toggle(shared_state()["theme_stash"], RESTORE_KEYS)
+    if st.button("❓ Help & how to run", width="stretch"):
+        show_help()
     st.markdown("### ⚙️ Settings")
     with st.expander("🔑 Use your own API key", expanded=not settings.api_key):
         st.caption("Optional. Any OpenAI-compatible provider. Your key stays in this browser session only.")
@@ -128,6 +214,7 @@ with st.sidebar:
     st.markdown(
         "\n".join([
             f"- {'✅' if settings.api_key else '❌'} **LLM**: `{settings.model}` on {settings.provider_name}{' (your key)' if settings.byok else ''}",
+            *([f"- 🔁 **Fallbacks**: {settings.describe()}"] if settings.api_key and len(settings.routes) > 1 else []),
             "- ✅ **Places**: OpenStreetMap (Overpass / Nominatim)",
             "- ✅ **Weather, sunset & air quality**: Open-Meteo",
             "- ✅ **Road routes**: OSRM",
@@ -152,6 +239,9 @@ with st.sidebar:
 
 # ----------------------------- hero -----------------------------
 sat = next_saturday()
+_, hcol = st.columns([6, 1])
+if hcol.button("❓ Help", width="stretch", key="help_top"):
+    show_help()
 st.markdown(
     '<div class="hero"><h1>🌤️ Perfect Saturday Planner</h1>'
     "<p>Tell me your city, budget, time and mood. An AI agent finds real places, checks the weather, opening hours, "
@@ -159,16 +249,34 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+if "plan" in st.query_params:
+    shared = share_link.decode(st.query_params["plan"])
+    if shared:
+        st.info("📨 Someone shared this Saturday plan with you.", icon="💌")
+        with st.container(border=True):
+            try:
+                plan_view.render(shared, key="shared")
+            except Exception:
+                st.error("This shared plan couldn't be displayed.")
+    else:
+        st.error("This share link is broken or incomplete.")
+    if st.button("✨ Plan my own Saturday", type="primary"):
+        st.query_params.clear()
+        st.rerun()
+    st.stop()
+
 if not settings.api_key:
-    st.warning("No LLM key configured on this server. Open **🔑 Use your own API key** in the sidebar (a free Groq key works).", icon="🔑")
+    st.warning("No LLM key configured on this server. Open **🔑 Use your own API key** in the sidebar (a free Groq key works). "
+               "Click **❓ Help** for how to get one.", icon="🔑")
 
 # ----------------------------- input -----------------------------
 has_result = bool(ss.plans) or ss.outcome is not None
 with st.expander("✏️ Plan a Saturday" if not has_result else "✏️ Plan a different Saturday", expanded=not has_result):
     st.markdown("**Try one:**")
-    pcols = st.columns(len(PRESETS))
+    pcols = st.columns(len(PRESETS) + 1)
     for col, (name, payload) in zip(pcols, PRESETS.items()):
         col.button(name, on_click=start_run, args=(payload,), width="stretch")
+    pcols[-1].button("🎲 Surprise me", on_click=start_surprise, width="stretch", help="A random city, mood and interests")
 
     tab_form, tab_text = st.tabs(["✨ Quick form", "💬 Describe it"])
     with tab_form:
@@ -227,9 +335,17 @@ if ss.pending:
     ss.conv = new_conversation(ss.ctx)
     ss.conv.append({"role": "user", "content": user_message(payload)})
     ss.trace, ss.outcome, ss.plans, ss.view = [], None, [], None
+    key = cache_key(ss.conv[-1]["content"], day)
+    hit = cache_get(key)
+    if hit:
+        ss.ctx, ss.conv, ss.outcome, ss.elapsed, ss.usage = hit["ctx"], hit["conv"], hit["outcome"], hit["elapsed"], hit.get("usage")
+        ss.trace = ["♻️ <i>Same request as a recent run: replayed from cache, no LLM tokens used.</i>"] + hit["trace"]
+        if ss.outcome["type"] == "plan":
+            ss.plans, ss.view = [ss.outcome["plan"]], 0
+        st.rerun()
     with col_main:
         st.info("🤖 The agent is working. Watch its steps on the right →")
-    run_and_rerun(trace_slot)
+    run_and_rerun(trace_slot, key)
 
 # continue the conversation (clarification answer or refinement)
 if ss.refine and ss.conv:
@@ -244,7 +360,16 @@ if ss.refine and ss.conv:
 with trace_slot:
     if ss.trace:
         steps = sum(1 for line in ss.trace if line.startswith("🔧"))
-        st.caption(f"{steps} tool calls · {ss.elapsed:.1f}s")
+        u = ss.get("usage") or {}
+        bits = [f"{steps} tool calls"]
+        if u.get("llm_calls"):
+            bits.append(f"{u['llm_calls']} LLM calls")
+        if u.get("prompt_tokens"):
+            bits.append(f"{u['prompt_tokens'] + u.get('completion_tokens', 0):,} tokens")
+        bits.append(f"{ss.elapsed:.1f}s")
+        if u.get("model"):
+            bits.append(f"`{u['model']}`")
+        st.caption(" · ".join(bits))
         with st.container(height=560, border=True):
             for line in ss.trace:
                 st.markdown(f'<div class="trace-line">{line}</div>', unsafe_allow_html=True)

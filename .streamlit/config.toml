@@ -1,5 +1,17 @@
 [theme]
 primaryColor = "#F2994A"
 
+[theme.light]
+primaryColor = "#E8833A"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#FFF6EE"
+textColor = "#1F2430"
+
+[theme.dark]
+primaryColor = "#F2994A"
+backgroundColor = "#12141C"
+secondaryBackgroundColor = "#1C1F2B"
+textColor = "#ECEDF2"
+
 [server]
 headless = true

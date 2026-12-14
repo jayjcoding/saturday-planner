@@ -1,4 +1,4 @@
-.PHONY: setup run test docker docker-run secrets
+.PHONY: setup run test eval docker docker-run secrets
 
 PY ?= python3.12
 
@@ -14,6 +14,9 @@ run:              ## run the app locally
 
 test:             ## offline test suite (no network, no LLM)
 	.venv/bin/python -m pytest -q tests
+
+eval:             ## run agent evals against the real LLM (needs a key) -> evals/results.md
+	.venv/bin/python -m evals.run_evals
 
 docker:           ## build the container
 	docker build -t saturday-planner .

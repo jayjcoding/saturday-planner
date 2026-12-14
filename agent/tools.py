@@ -202,8 +202,39 @@ EVENTS_SCHEMA = {
 TERMINAL_TOOLS = {"ask_clarifying_question", "submit_final_plan"}
 
 
+def _nullable(schema: dict) -> dict:
+    """Let optional properties be null. Some models (gpt-oss) send null for unused optional args, and Groq
+    validates tool calls against the schema strictly, rejecting the whole call."""
+    import copy
+
+    schema = copy.deepcopy(schema)
+
+    def walk(node: dict):
+        if not isinstance(node, dict):
+            return
+        props = node.get("properties")
+        if isinstance(props, dict):
+            required = set(node.get("required", []))
+            for name, p in props.items():
+                if name not in required and isinstance(p.get("type"), str):
+                    p["type"] = [p["type"], "null"]
+                walk(p)
+        if isinstance(node.get("items"), dict):
+            walk(node["items"])
+
+    walk(schema["function"]["parameters"])
+    return schema
+
+
+_SCHEMAS_NULLABLE = None
+
+
 def tool_schemas(ctx: "ToolContext") -> list[dict]:
-    return TOOL_SCHEMAS + ([EVENTS_SCHEMA] if ctx.tavily_key else [])
+    global _SCHEMAS_NULLABLE
+    if _SCHEMAS_NULLABLE is None:
+        _SCHEMAS_NULLABLE = [_nullable(x) for x in TOOL_SCHEMAS], _nullable(EVENTS_SCHEMA)
+    base, events = _SCHEMAS_NULLABLE
+    return base + ([events] if ctx.tavily_key else [])
 
 
 # ----------------------------- parse_preferences -----------------------------
@@ -433,12 +464,12 @@ def get_weather(ctx: ToolContext, args: dict) -> dict:
     aq = integrations.air_quality(g["lat"], g["lon"], ctx.saturday)
     ctx.aqi = aq
     aqi_txt = ""
-    if aq and aq["kind"] == "forecast":
-        day_vals = [v for h, v in aq["hourly"].items() if 8 <= h <= 21]
-        worst = max(day_vals) if day_vals else None
+    if aq and aq["kind"] == "forecast" and any(v is not None for h, v in aq["hourly"].items() if 8 <= h <= 21):
+        day_vals = [v for h, v in aq["hourly"].items() if 8 <= h <= 21 and v is not None]
+        worst = max(day_vals)
         res["air_quality"] = {"us_aqi_max_daytime": worst, "label": integrations.aqi_label(worst)}
         aqi_txt = f", AQI ≤{worst} ({integrations.aqi_label(worst)})"
-    elif aq and aq["kind"] == "current":
+    elif aq and aq["kind"] == "current" and aq.get("current") is not None:
         res["air_quality"] = {"us_aqi_now": aq["current"], "label": integrations.aqi_label(aq["current"]), "note": "forecast not available this far ahead; current reading"}
         aqi_txt = f", AQI now {aq['current']} ({integrations.aqi_label(aq['current'])})"
     ctx.weather_summary = {"blocks": blocks, "sunrise": sunrise, "sunset": sunset, "air_quality": res.get("air_quality")}
@@ -451,8 +482,12 @@ def get_weather(ctx: ToolContext, args: dict) -> dict:
 # ----------------------------- places -----------------------------
 
 def _compact(p: dict) -> dict:
-    keys = ["id", "name", "category", "area", "dist_km", "opening_hours", "est_cost_inr", "crowd", "outdoor", "veg", "cuisine", "source"]
-    return {k: p[k] for k in keys if p.get(k) not in (None, "")}
+    """What the model sees per place: kept small, since free tiers limit tokens per minute."""
+    keys = ["id", "name", "category", "area", "dist_km", "opening_hours", "est_cost_inr", "crowd", "outdoor", "veg", "cuisine"]
+    out = {k: p[k] for k in keys if p.get(k) not in (None, "", False)}
+    if len(str(out.get("opening_hours", ""))) > 60:
+        out["opening_hours"] = str(out["opening_hours"])[:57] + "…"
+    return out
 
 
 def _find_places(ctx: ToolContext, cats: list[str], radius_km: float | None, per_cat: int, veg: bool = False) -> tuple[list[dict], str]:

@@ -83,3 +83,17 @@ class ScriptedModel:
             self.bad_first = False
             return reply([tool_call(20, "submit_final_plan", {"title": "T", "summary": "S", "items": bad, "tradeoffs": ["x"], "plan_b": {"if": "rain", "then": "museum"}})])
         return reply([tool_call(21, "submit_final_plan", {"title": "Easy veg Saturday", "summary": "S", "items": good, "tradeoffs": ["x"], "plan_b": {"if": "rain", "then": "museum"}})])
+
+
+import pytest as _pytest
+
+
+@_pytest.fixture(autouse=True)
+def _no_rate_limit_state(monkeypatch):
+    """Rate-limit cooldowns are process-wide; isolate tests and never really sleep."""
+    from agent import loop as _loop
+
+    _loop._cooldown.clear()
+    monkeypatch.setattr(_loop, "_sleep", lambda s: None)
+    yield
+    _loop._cooldown.clear()
