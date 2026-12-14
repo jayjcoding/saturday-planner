@@ -168,7 +168,7 @@ def run_and_rerun(container, key: str | None = None):
 
         def emit(ev):
             if ev["type"] == "status":
-                status.update(label=f"🤖 {ev['text']}")
+                status.update(label=f"🤖 {ev['text']}", expanded=True)
                 return
             line = fmt_event(ev)
             if line:
