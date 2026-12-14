@@ -18,7 +18,7 @@ from .prompt import SYSTEM_PROMPT
 from .tools import REGISTRY, TERMINAL_TOOLS, ToolContext, ToolError, tool_schemas
 
 MAX_TURNS = 12
-MAX_RATE_WAIT = 25  # seconds we'll wait for a rate limit to reset when every route is cooling down
+MAX_RATE_WAIT = 60  # Groq free-tier per-minute limits reset within a minute
 DRAFT_TOOLS = {"estimate_cost", "validate_plan", "submit_final_plan"}
 MALFORMED = ("tool_use_failed", "tool call validation failed", "failed to parse tool call", "not in request.tools", "failed_generation")
 
