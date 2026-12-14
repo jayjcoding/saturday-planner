@@ -56,6 +56,9 @@ flowchart LR
 - ❓ **Help** dialog in the app: how to use it, how to run it yourself (local, Docker, Streamlit Cloud), getting a free key, troubleshooting.
 - ☀️ / 🌙 **Light and dark themes** with a one-click toggle in the sidebar. Your current plan survives the switch, and the map basemap follows the theme.
 
+**Also an MCP server**
+- 🔌 Plan a Saturday straight from Claude Desktop / Claude Code via `mcp_server.py` (stdio, or HTTP with demo bearer-token auth). See [below](#use-it-from-claude-mcp-server).
+
 **Made for a public demo**
 - 🎲 *Surprise me* button.
 - Identical requests within 30 min replay from cache, trace included, with no LLM tokens spent.
@@ -125,7 +128,7 @@ Results go to `evals/results.md`. Use `--model` to compare models, `--repeat 3` 
 make setup        # venv + deps
 make secrets      # creates .streamlit/secrets.toml; paste your Groq key (free: console.groq.com/keys). A .env file works too (see .env.example)
 make run          # http://localhost:8501
-make test         # 27 offline tests (no network, no LLM)
+make test         # 36 offline tests (no network, no LLM)
 make eval         # live evals against the real model (needs a key)
 ```
 
@@ -145,6 +148,31 @@ docker build -t saturday-planner .
 docker run -p 8501:8501 -e LLM_API_KEY=gsk_... saturday-planner
 ```
 The container honours `$PORT`.
+
+## Use it from Claude (MCP server)
+
+`mcp_server.py` exposes the planner as an [MCP](https://modelcontextprotocol.io) server, so Claude Desktop, Claude Code or any MCP client can plan a Saturday in chat. It reuses the same agent, tools and keys as the web app.
+
+| MCP tool | What it does |
+|---|---|
+| `plan_saturday` | Full plan (stops, why each fits, costs, travel, trade-offs, Plan B) plus a short trace; or one clarifying question to answer via `notes` |
+| `saturday_weather` | Saturday weather and air quality for a city |
+| `find_places` | Real OpenStreetMap activities and veg-aware food spots for a city |
+
+```bash
+pip install -r requirements-mcp.txt
+python mcp_server.py                 # stdio, for a local client
+python mcp_server.py --http          # http://127.0.0.1:8765/mcp with demo bearer auth
+```
+
+**Claude Code:** `claude mcp add saturday-planner -- /path/to/.venv/bin/python /path/to/mcp_server.py`
+
+**Claude Desktop** (`claude_desktop_config.json`):
+```json
+{"mcpServers": {"saturday-planner": {"command": "/path/to/.venv/bin/python", "args": ["/path/to/mcp_server.py"]}}}
+```
+
+**Demo auth (HTTP mode).** Requests need `Authorization: Bearer <token>`; anything else gets `401`. Tokens come from `MCP_DEMO_TOKENS` (`token:client,token2:client2`, default `demo-saturday-token:demo`), each client is limited to 10 plans an hour, and the server binds to localhost. This shows the shape of an authenticated MCP endpoint; for production, swap `DemoTokenVerifier` for a real OAuth/JWT verifier.
 
 ## Configuration
 
@@ -177,9 +205,11 @@ agent/checklist.py  "What to carry" rules
 ui/share_link.py    Plan ⇄ compressed URL token (size-capped, validated)
 evals/run_evals.py  Live scenario evals with property checks
 agent/geo.py        Geocoding, weather, HTTP clients with caching + rate limiting
+mcp_server.py       MCP server (stdio / HTTP with demo bearer auth) over the same agent
 tests/              Offline pytest suite (scripted fake LLM + network stubs)
 ```
 
 ## How I used AI tools
 
-_Write your own 2–3 lines, for example: Planned the architecture and built the app with Claude Code; I chose the stack, free data sources and the validate-then-submit loop, and reviewed and tested each piece._
+I built this with Claude Code as a pair programmer. I set the direction (stack, free real-data sources instead of mocks, the validate-then-submit loop, the free-tier fallback strategy) and Claude Code wrote most of the code to that spec.
+I tested every step myself: offline pytest suite, live evals on 7 scenarios, and running real plans against Groq/OpenRouter. When live runs failed (rate limits, retired models, malformed tool calls), I used those failures to drive the fixes.
