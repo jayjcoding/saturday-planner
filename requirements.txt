@@ -1,0 +1,4 @@
+streamlit>=1.68
+openai>=3.68
+httpx>=0.28
+pydantic>=2.10

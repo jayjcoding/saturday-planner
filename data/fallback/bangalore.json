@@ -1,0 +1,22 @@
+{
+  "city": "Bangalore",
+  "center": {"lat": 12.9716, "lon": 77.5946},
+  "places": [
+    {"name": "Cubbon Park", "category": "park", "area": "Central Bengaluru", "lat": 12.9763, "lon": 77.5929, "crowd": "medium"},
+    {"name": "Lalbagh Botanical Garden", "category": "park", "area": "Lalbagh", "lat": 12.9507, "lon": 77.5848, "opening_hours": "06:00-19:00", "est_cost_inr": 30},
+    {"name": "Sankey Tank", "category": "nature", "area": "Malleshwaram", "lat": 13.0093, "lon": 77.5737, "crowd": "low"},
+    {"name": "Visvesvaraya Industrial & Technological Museum", "category": "museum", "area": "Kasturba Road", "lat": 12.9752, "lon": 77.5963, "opening_hours": "09:30-18:00", "est_cost_inr": 85},
+    {"name": "National Gallery of Modern Art", "category": "gallery", "area": "Palace Road", "lat": 12.9880, "lon": 77.5898, "opening_hours": "Tu-Su 10:00-17:00; Mo off", "est_cost_inr": 20},
+    {"name": "Bangalore International Centre", "category": "gallery", "area": "Domlur", "lat": 12.9610, "lon": 77.6387, "crowd": "low"},
+    {"name": "Ranga Shankara", "category": "theatre", "area": "JP Nagar", "lat": 12.9107, "lon": 77.5857},
+    {"name": "Blossom Book House", "category": "bookshop", "area": "Church Street", "lat": 12.9755, "lon": 77.6048, "opening_hours": "10:30-21:00"},
+    {"name": "Bangalore Palace", "category": "heritage", "area": "Vasanth Nagar", "lat": 12.9988, "lon": 77.5921, "opening_hours": "10:00-17:30", "est_cost_inr": 280},
+    {"name": "Toit", "category": "pub", "area": "Indiranagar", "lat": 12.9791, "lon": 77.6408},
+    {"name": "MTR (Mavalli Tiffin Rooms)", "category": "restaurant", "area": "Lalbagh Road", "lat": 12.9551, "lon": 77.5856, "cuisine": "south_indian", "veg": "veg_only", "est_cost_inr": 300, "crowd": "high"},
+    {"name": "Vidyarthi Bhavan", "category": "restaurant", "area": "Basavanagudi", "lat": 12.9451, "lon": 77.5713, "cuisine": "south_indian", "veg": "veg_only", "est_cost_inr": 200, "crowd": "high"},
+    {"name": "Central Tiffin Room (CTR)", "category": "restaurant", "area": "Malleshwaram", "lat": 13.0005, "lon": 77.5698, "cuisine": "south_indian", "veg": "veg_only", "est_cost_inr": 200},
+    {"name": "Brahmin's Coffee Bar", "category": "street_food", "area": "Shankarapuram", "lat": 12.9546, "lon": 77.5684, "cuisine": "south_indian", "veg": "veg_only", "est_cost_inr": 100},
+    {"name": "Third Wave Coffee, Indiranagar", "category": "cafe", "area": "Indiranagar", "lat": 12.9719, "lon": 77.6412, "cuisine": "coffee_shop", "veg": "likely_veg_options", "crowd": "medium"},
+    {"name": "Matteo Coffea", "category": "cafe", "area": "Church Street", "lat": 12.9750, "lon": 77.6050, "cuisine": "coffee_shop", "veg": "likely_veg_options"}
+  ]
+}

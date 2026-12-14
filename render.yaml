@@ -1,0 +1,16 @@
+# One-click deploy on Render: New → Blueprint → pick this repo. You'll be asked for the secret values.
+services:
+  - type: web
+    name: saturday-planner
+    runtime: docker
+    plan: free
+    healthCheckPath: /_stcore/health
+    envVars:
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_MODEL
+        value: openai/gpt-oss-120b
+      - key: TAVILY_API_KEY
+        sync: false

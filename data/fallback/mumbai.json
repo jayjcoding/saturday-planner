@@ -1,0 +1,19 @@
+{
+  "city": "Mumbai",
+  "center": {"lat": 18.9750, "lon": 72.8258},
+  "places": [
+    {"name": "Marine Drive Promenade", "category": "park", "area": "Churchgate", "lat": 18.9440, "lon": 72.8230, "crowd": "high"},
+    {"name": "Hanging Gardens (Pherozeshah Mehta Gardens)", "category": "park", "area": "Malabar Hill", "lat": 18.9569, "lon": 72.8053, "opening_hours": "05:00-21:00"},
+    {"name": "Carter Road Promenade", "category": "park", "area": "Bandra West", "lat": 19.0700, "lon": 72.8220},
+    {"name": "Chhatrapati Shivaji Maharaj Vastu Sangrahalaya", "category": "museum", "area": "Fort", "lat": 18.9269, "lon": 72.8326, "opening_hours": "10:15-18:00", "est_cost_inr": 150},
+    {"name": "Jehangir Art Gallery", "category": "gallery", "area": "Kala Ghoda", "lat": 18.9276, "lon": 72.8317, "opening_hours": "11:00-19:00", "est_cost_inr": 0, "crowd": "low"},
+    {"name": "Dr. Bhau Daji Lad Museum", "category": "museum", "area": "Byculla", "lat": 18.9789, "lon": 72.8347, "opening_hours": "Th-Tu 10:00-18:00; We off", "est_cost_inr": 20},
+    {"name": "NCPA", "category": "theatre", "area": "Nariman Point", "lat": 18.9256, "lon": 72.8206},
+    {"name": "Kitab Khana", "category": "bookshop", "area": "Fort", "lat": 18.9324, "lon": 72.8334},
+    {"name": "Swati Snacks", "category": "restaurant", "area": "Tardeo", "lat": 18.9692, "lon": 72.8133, "cuisine": "gujarati", "veg": "veg_only", "est_cost_inr": 450, "crowd": "high"},
+    {"name": "Shree Thaker Bhojanalay", "category": "restaurant", "area": "Kalbadevi", "lat": 18.9500, "lon": 72.8295, "cuisine": "gujarati", "veg": "veg_only", "est_cost_inr": 600},
+    {"name": "Cafe Madras", "category": "restaurant", "area": "Matunga", "lat": 19.0272, "lon": 72.8553, "cuisine": "south_indian", "veg": "veg_only", "est_cost_inr": 250},
+    {"name": "Kyani & Co.", "category": "cafe", "area": "Dhobi Talao", "lat": 18.9441, "lon": 72.8271, "cuisine": "irani_cafe", "veg": "veg_options", "est_cost_inr": 250},
+    {"name": "Prithvi Cafe", "category": "cafe", "area": "Juhu", "lat": 19.1062, "lon": 72.8262, "cuisine": "cafe", "veg": "veg_options", "est_cost_inr": 400}
+  ]
+}
