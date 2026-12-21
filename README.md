@@ -4,7 +4,7 @@ An AI agent that plans a realistic Saturday outing from your city, neighbourhood
 
 **Live app:** https://saturday-planner-mlb5.onrender.com/ (free Render instance: the first visit after it has been idle takes ~30–50s to wake up)
 
-**Code:** https://github.com/jayjcoding/saturday-planner
+**Code:** https://github.com/jayjcoding/saturday-planner · **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
 ```mermaid
 flowchart LR
