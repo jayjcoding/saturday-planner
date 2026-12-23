@@ -30,7 +30,7 @@ LangChain and LangGraph are *convenience layers*. The ability that makes an agen
 3. Your code runs that function and appends the result as a `{"role": "tool", ...}` message.
 4. You call the model again. Repeat.
 
-This is a `while` loop of about 150 lines (`agent/loop.py:199`). LangChain would wrap the same API calls; LangGraph would express the same loop as a graph. Writing it by hand gave this project:
+This is a `while` loop of about 150 lines (`agent/loop.py:232`). LangChain would wrap the same API calls; LangGraph would express the same loop as a graph. Writing it by hand gave this project:
 
 - **Full control over failure handling:** per-error fallback across keys, models and providers (§6), which frameworks don't do this precisely.
 - **A transparent trace:** every step is an event the UI streams, with no hidden prompts or retries.
@@ -53,7 +53,7 @@ The trade-off: features like memory stores, built-in tracing and many integratio
 | Geo / HTTP | `agent/geo.py` | Geocoding, weather, Overpass/Nominatim clients, 1-hour cache, Nominatim throttling |
 | Integrations | `agent/integrations.py` | OSRM routes, Wikipedia/Wikidata, air quality, Tavily, Google Maps links |
 | Config | `agent/config.py` | Reads keys from Streamlit secrets, env vars or `.env`; builds the ordered list of LLM routes |
-| Tests | `tests/` | 36 offline tests: scripted fake LLM, stubbed network |
+| Tests | `tests/` | 43 offline tests: scripted fake LLM, stubbed network |
 | Evals | `evals/run_evals.py` | 7 live scenarios against the real model, with property checks |
 
 ## 4. One request, step by step
@@ -94,19 +94,25 @@ Every arrow inside the loop also emits a **trace event** (`tool_start`, `tool_en
 ## 5. The agent loop (`agent/loop.py`)
 
 - **Memory is the message list.** The system prompt, user message, each assistant tool request and each tool result are appended in order. Follow-ups ("make it cheaper") are appended to the same list, so the model still has the place IDs it found.
-- **Step limit:** `MAX_TURNS = 12` (`:20`). A step lost to a provider error doesn't count (`turn -= 1`).
+- **Step limit:** `MAX_TURNS = 12` (`:22`). A step lost to a provider error doesn't count (`turn -= 1`).
 - **Order of tool execution** (`:285–320`):
   - `parse_preferences` runs first, alone, because other tools need the resolved city;
   - the other non-final tools run in parallel in a thread pool;
   - final tools run last, in order.
 - **Final tools:** `submit_final_plan` and `ask_clarifying_question`. The run ends only when one of them succeeds. A rejected plan is an error result, so the loop continues.
-- **Errors go back to the model:** `_run_tool` (`:97`) turns bad JSON, unknown tools, `ToolError` and crashes into `{"error": ...}` tool results. The model reads "weather service failed" and adapts; the app never crashes.
+- **Errors go back to the model:** `_run_tool` (`:194`) turns bad JSON, unknown tools, `ToolError` and crashes into `{"error": ...}` tool results. The model reads "weather service failed" and adapts; the app never crashes.
 - **Token control:**
-  - `_max_tokens` (`:51`) fits Groq's 8K tokens-per-minute limit;
-  - `_shrink_old_drafts` (`:85`) stubs out earlier plan drafts;
+  - `_max_tokens` (`:53`) fits Groq's 8K tokens-per-minute limit;
+  - `_shrink_old_drafts` (`:87`) stubs out earlier plan drafts;
   - `_compact` in tools trims each place to 11 fields;
-  - after a plan is accepted, its stored result shrinks to a summary (`:340`).
-- **No-tool replies:** if the model answers in prose, it's nudged once to use the tools (`:278`). A second time ends the run with a friendly error.
+  - after a plan is accepted, its stored result shrinks to a summary (`:458`).
+- **No-tool replies:** if the model answers in prose, it's nudged to use the tools. If it does it again, the conversation is handed to another model before giving up.
+- **Malformed tool calls** (Groq returns `400 tool_use_failed` when an open model writes a tool call in the wrong format), handled in three steps:
+  1. **Repair:** Groq's error includes what the model actually wrote (`failed_generation`). `_salvage_calls` reads the usual broken formats (`<function=name>{...}</function>`, bare JSON `{"name", "arguments"}`, lists) and runs those calls. There's no extra LLM call, and only real tool names are accepted.
+  2. **Retry with a correction:** if it can't be repaired, the same model is asked once more with a one-off hint ("use the standard function-calling format"). The hint is sent with that request only and never stored in the conversation.
+  3. **Switch model:** after 2 failed retries the model is ruled out for this run and the next route takes over.
+- **Lenient arguments:** `_parse_args` accepts code-fenced JSON, trailing commas and double-encoded JSON. `_norm_name` cleans names like `functions.get_weather` or `get_weather<|channel|>commentary`, and calls without an id get one.
+- **Trace icons:** ✅ ok, 🔁 the checker sent the draft back (an expected revision, not a failure), ↻ a problem the agent handled itself (repair, retry, model switch), ⚠️ a real tool error.
 
 ## 6. LLM providers and fallback routing
 
@@ -122,7 +128,7 @@ Every arrow inside the loop also emits a **trace event** (`tool_start`, `tool_en
 1. for each Groq model, each Groq key;
 2. then each OpenRouter model, each OpenRouter key.
 
-**Switching rules** (`agent/loop.py:208–257`):
+**Switching rules** (`agent/loop.py:303–369`):
 
 | Failure | Action |
 |---|---|
@@ -131,7 +137,7 @@ Every arrow inside the loop also emits a **trace event** (`tool_start`, `tool_en
 | 401 bad key | Rule out that key for this run |
 | Model retired / not found | Rule out that model on every key |
 | 413 request too large | Cool down 60s and rule out the model (its per-minute budget is too small) |
-| Malformed tool call (Groq 400) | Retry twice, then rule out the model |
+| Malformed tool call (Groq 400) | Repair from `failed_generation`; else retry with a correction; then switch model |
 | 5xx / timeout / connection | Rule out the provider for this run |
 
 Every switch shows in the trace, for example "openai/gpt-oss-120b (Groq) is rate-limited; switching to openai/gpt-oss-20b (Groq)".
@@ -158,7 +164,7 @@ All tools share a per-run `ToolContext` (`:19`): resolved city, preferences, eve
 
 ### What it is
 
-`validate_plan` (`agent/tools.py:574`) is a thin tool wrapper around `planning.validate()` (`agent/planning.py:156`). It's deterministic Python: no LLM, same input, same answer. It returns:
+`validate_plan` (`agent/tools.py:578`) is a thin tool wrapper around `planning.validate()` (`agent/planning.py:156`). It's deterministic Python: no LLM, same input, same answer. It returns:
 
 ```json
 {"ok": false,
@@ -259,7 +265,7 @@ flowchart TD
 | City not found / ambiguous | Clarifying question with suggestions |
 | Vague input | Clarifying question with 2–4 quick replies |
 | Plan breaks a rule | Rejected with reasons, fixed by the model; after 2 tries, shown with warnings |
-| Model replies in prose | Nudged once, then a friendly error |
+| Model replies in prose | Nudged; second time, handed to another model; then a friendly error |
 | Agent exceeds 12 steps | Friendly error suggesting simpler constraints |
 | Tavily missing or failing | Event search hidden or skipped; plan continues |
 
@@ -275,9 +281,9 @@ flowchart TD
 
 **Flow:**
 1. The form's submit only stores the request (`ss.pending`).
-2. Further down the script, a pending request starts the run (`app.py:331`).
-3. `run_and_rerun` (`:159`) checks rate limits (15 per visitor per hour; 40 per 10 minutes overall), runs the agent inside a `st.status` box that streams trace lines, caches the result, then reruns to show the plan.
-4. The chat box (`:429`) adds follow-ups to the same conversation.
+2. Further down the script, a pending request starts the run (`app.py:334`).
+3. `run_and_rerun` (`:162`) checks rate limits (15 per visitor per hour; 40 per 10 minutes overall), runs the agent inside a `st.status` box that streams trace lines, caches the result, then reruns to show the plan.
+4. The chat box (`:432`) adds follow-ups to the same conversation.
 
 **Other features:** a 🎲 Surprise me button; `?plan=` share links (plan compressed into the URL, no database); `.ics`, Markdown and WhatsApp exports; a packing checklist; light/dark theme; Help dialog; bring-your-own-key in the sidebar.
 
@@ -305,7 +311,7 @@ This is a demo, not production security. Production would use OAuth (short-lived
 
 ## 13. Testing and evaluation
 
-### Offline regression tests (`tests/`, 36 tests, about 1.5s)
+### Offline regression tests (`tests/`, 43 tests, about 1.5s)
 
 A **regression test** re-checks behaviour that already works, so a later change can't silently break it. These tests run with **no network and no real LLM**:
 
@@ -321,6 +327,7 @@ A **regression test** re-checks behaviour that already works, so a later change 
 | `test_app.py` | The Streamlit app renders a plan and handles refinement; no-key hint |
 | `test_features.py` | Share links (round trip, rejects garbage and oversized data), `safe_url` blocks `javascript:`, packing list, model fallback, eval harness |
 | `test_mcp.py` | Demo tokens accepted/rejected, per-client rate limit, MCP tools over an in-process client |
+| `test_recovery.py` | Malformed tool calls repaired from 5 broken formats, unknown tools never run, retry hint not stored, rejected draft shown as a revision, prose replies handed to another model, lenient args and names |
 
 ### Live evals (`evals/run_evals.py`)
 

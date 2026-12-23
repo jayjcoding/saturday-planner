@@ -35,6 +35,10 @@ class ToolError(Exception):
     """Raised by a tool to send an error result back to the model."""
 
 
+class PlanRejected(ToolError):
+    """The draft failed validation: expected, the model fixes it and resubmits (not a failure)."""
+
+
 # ----------------------------- schemas -----------------------------
 
 _ITEM_PROPS = {
@@ -602,7 +606,7 @@ def submit_final_plan(ctx: ToolContext, args: dict) -> dict:
     v = planning.validate(items, ctx.places, ctx.prefs, ctx.weather_hourly, ctx.aqi)
     if not v["ok"] and ctx.rejected_submissions < MAX_REVISIONS:
         ctx.rejected_submissions += 1
-        raise ToolError("Plan rejected by validation, fix and resubmit: " + " | ".join(v["fails"]))
+        raise PlanRejected(f"Plan rejected by validation (revision {ctx.rejected_submissions}/{MAX_REVISIONS}), fix and resubmit: " + " | ".join(v["fails"]))
     group = ctx.prefs.get("group_size", 1)
     transport = ctx.prefs.get("transport", "auto")
     est = planning.estimate(items, ctx.places, group, ctx.prefs.get("budget_inr"), transport)

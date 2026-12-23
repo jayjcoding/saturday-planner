@@ -44,7 +44,7 @@ flowchart LR
   - `max_tokens` is sized to fit the per-minute budget;
   - superseded drafts are trimmed from the history, and place data is kept compact;
   - weather, activity and food searches run as parallel calls in one step;
-  - malformed tool calls are retried, then routed to another model.
+  - malformed tool calls are repaired from what the model wrote when possible, otherwise retried with a correction, then routed to another model.
 
 **Output**
 - Timeline with numbered stops, travel legs, opening hours, veg and crowd badges, and Wikipedia blurbs and photos.
@@ -106,7 +106,7 @@ The deterministic tools keep the model honest: it can only use place ids that a 
 | Weather / air quality / OSRM / Wikipedia down | Plan continues without them (heuristic travel times, no blurb) |
 | Tiny budget | Mostly-free plan, said plainly |
 | Plan breaks rules | Bounced to the model (max 2), then shown with warnings |
-| Rate limit / bad key / missing model / malformed tool call | Friendly message + "Try again"; malformed calls are retried |
+| Rate limit / bad key / missing model / malformed tool call | Switch key/model automatically; malformed calls are repaired or retried. Only if every route fails: friendly message + "Try again" |
 
 ## Evals
 
@@ -130,7 +130,7 @@ Results go to `evals/results.md`. Use `--model` to compare models, `--repeat 3` 
 make setup        # venv + deps
 make secrets      # creates .streamlit/secrets.toml; paste your Groq key (free: console.groq.com/keys). A .env file works too (see .env.example)
 make run          # http://localhost:8501
-make test         # 36 offline tests (no network, no LLM)
+make test         # 43 offline tests (no network, no LLM)
 make eval         # live evals against the real model (needs a key)
 ```
 

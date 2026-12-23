@@ -146,7 +146,10 @@ def fmt_event(ev: dict) -> str | None:
     if t == "tool_start":
         return f"🔧 <b>{escape(ev['name'])}</b>({escape(ev['args'])})"
     if t == "tool_end":
-        return f"&nbsp;&nbsp;&nbsp;↳ {'⚠️' if ev['error'] else '✅'} {escape(ev['summary'])} · {ev['ms'] / 1000:.1f}s"
+        icon = "🔁" if ev["error"] == "rejected" else "⚠️" if ev["error"] else "✅"
+        return f"&nbsp;&nbsp;&nbsp;↳ {icon} {escape(ev['summary'])} · {ev['ms'] / 1000:.1f}s"
+    if t == "recovered":  # a problem the agent handled by itself
+        return f"↻ <i>{escape(ev['text'])}</i>"
     if t == "warn":
         return f"⚠️ {escape(ev['text'])}"
     return None

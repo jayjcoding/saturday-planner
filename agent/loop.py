@@ -5,17 +5,19 @@ Provider-agnostic: any OpenAI-compatible chat-completions endpoint (Groq, OpenRo
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
+from types import SimpleNamespace as NS
 from typing import Callable
 
 import openai
 
 from .config import Settings
 from .prompt import SYSTEM_PROMPT
-from .tools import REGISTRY, TERMINAL_TOOLS, ToolContext, ToolError, tool_schemas
+from .tools import REGISTRY, TERMINAL_TOOLS, PlanRejected, ToolContext, ToolError, tool_schemas
 
 MAX_TURNS = 12
 MAX_RATE_WAIT = 60  # Groq free-tier per-minute limits reset within a minute
@@ -94,25 +96,121 @@ def _shrink_old_drafts(messages: list[dict]):
                 seen_latest = True
 
 
-def _run_tool(ctx: ToolContext, name: str, raw_args: str) -> tuple[dict, str, bool]:
-    """-> (payload for model, one-line summary, is_error)"""
+def _norm_name(name: str | None) -> str:
+    """Open models sometimes decorate tool names: 'functions.get_weather', 'get_weather<|channel|>commentary', '"get_weather"'."""
+    n = (name or "").strip().strip("\"'` ")
+    n = n.split("<|")[0].split("(")[0].strip()
+    if n.startswith("functions."):
+        n = n[len("functions."):]
+    if n not in REGISTRY:
+        n = n.rsplit(".", 1)[-1]
+    return n
+
+
+def _parse_args(raw) -> dict:
+    """Lenient JSON-object parsing for tool arguments. Raises ValueError if nothing usable is found."""
+    if isinstance(raw, dict):
+        return raw
+    text = (raw or "").strip() or "{}"
+    attempts = [text]
+    fenced = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)  # ```json ... ```
+    attempts.append(fenced)
+    attempts.append(re.sub(r",\s*([}\]])", r"\1", fenced))  # trailing commas
+    for t in attempts:
+        try:
+            val = json.loads(t)
+        except json.JSONDecodeError:
+            start = t.find("{")
+            if start < 0:
+                continue
+            try:
+                val, _ = json.JSONDecoder().raw_decode(t[start:])
+            except json.JSONDecodeError:
+                continue
+        if isinstance(val, str):  # double-encoded: "{\"city\": ...}"
+            try:
+                val = json.loads(val)
+            except json.JSONDecodeError:
+                continue
+        if isinstance(val, dict):
+            return val
+    raise ValueError("arguments must be a JSON object")
+
+
+def _salvage_calls(e: Exception) -> list:
+    """Groq rejects a malformed tool call with 400 tool_use_failed but returns what the model wrote in
+    `failed_generation`. Recover the intended calls from it so the run continues without another LLM call.
+    Handles '<function=name>{...}</function>', '<function=name{...}>' and JSON {"name": ..., "arguments": ...}."""
+    body = getattr(e, "body", None)
+    gen = ""
+    if isinstance(body, dict):
+        gen = body.get("failed_generation") or (body.get("error") or {}).get("failed_generation") or ""
+    if not isinstance(gen, str) or not gen.strip():
+        return []
+    dec = json.JSONDecoder()
+    found: list[tuple[str, dict]] = []
+    for m in re.finditer(r"<function[=\s]+([\w.\-]+)", gen):
+        brace = gen.find("{", m.end())
+        if brace < 0 or brace - m.end() > 5:
+            continue
+        try:
+            args, _ = dec.raw_decode(gen[brace:])
+        except json.JSONDecodeError:
+            continue
+        found.append((m.group(1), args))
+    if not found:
+        i = 0
+        while (i := min([x for x in (gen.find("{", i), gen.find("[", i)) if x >= 0], default=-1)) >= 0:
+            try:
+                val, end = dec.raw_decode(gen[i:])
+            except json.JSONDecodeError:
+                i += 1
+                continue
+            for obj in (val if isinstance(val, list) else val.get("tool_calls", [val]) if isinstance(val, dict) else []):
+                if isinstance(obj, dict):
+                    fn = obj.get("function") if isinstance(obj.get("function"), dict) else obj
+                    args = fn.get("arguments", fn.get("parameters", {}))
+                    try:
+                        found.append((fn.get("name", ""), _parse_args(args)))
+                    except ValueError:
+                        pass
+            i += end
+    calls = []
+    for k, (name, args) in enumerate(found):
+        name = _norm_name(name)
+        if name in REGISTRY and isinstance(args, dict):
+            calls.append(NS(id=f"repaired_{int(time.time() * 1000)}_{k}", function=NS(name=name, arguments=json.dumps(args, ensure_ascii=False))))
+    return calls
+
+
+def _normalize_calls(calls, turn: int) -> list:
+    """Clean tool names and make sure every call has an id the tool result can point back to."""
+    return [
+        NS(id=getattr(c, "id", None) or f"call_{turn}_{k}", function=NS(name=_norm_name(c.function.name), arguments=c.function.arguments or "{}"))
+        for k, c in enumerate(calls)
+    ]
+
+
+def _run_tool(ctx: ToolContext, name: str, raw_args: str) -> tuple[dict, str, bool | str]:
+    """-> (payload for model, one-line summary, status): status is False (ok), True (error) or "rejected"
+    (the draft failed validation and goes back to the model: an expected step, not a failure)."""
     fn = REGISTRY.get(name)
     if fn is None:
-        return {"error": f"Unknown tool {name}"}, f"unknown tool {name}", True
+        return {"error": f"Unknown tool '{name}'. Available tools: {', '.join(REGISTRY)}"}, f"unknown tool {name}", True
     try:
-        args = json.loads(raw_args or "{}")
-        if not isinstance(args, dict):
-            raise ValueError("arguments must be a JSON object")
+        args = _parse_args(raw_args)
         args = {k: v for k, v in args.items() if v is not None}
-    except (json.JSONDecodeError, ValueError) as e:
-        return {"error": f"Invalid JSON arguments: {e}"}, "invalid arguments", True
+    except ValueError as e:
+        return {"error": f"Invalid JSON arguments ({e}). Send the arguments as one JSON object."}, "invalid arguments, asked the model to resend", True
     try:
         out = fn(ctx, args)
         return out["result"], out["summary"], False
+    except PlanRejected as e:
+        return {"error": str(e)}, str(e).replace("Plan rejected by validation", "Checker sent the draft back", 1), "rejected"
     except ToolError as e:
-        return {"error": str(e)}, f"⚠️ {e}", True
+        return {"error": str(e)}, str(e), True
     except Exception as e:  # tool bug or network failure: tell the model, keep going
-        return {"error": f"{type(e).__name__}: {e}"}, f"⚠️ {type(e).__name__}: {e}", True
+        return {"error": f"{type(e).__name__}: {e}"}, f"{type(e).__name__}: {e}", True
 
 
 def _short_args(raw: str) -> str:
@@ -141,8 +239,9 @@ def run_agent(settings: Settings, ctx: ToolContext, messages: list[dict], emit: 
     ctx.tavily_key = settings.tavily_api_key
     ctx.rejected_submissions = 0
     tools = tool_schemas(ctx)
-    nudged = False
+    nudges = 0
     malformed_retries = 0
+    hint: dict | None = None  # one-off correction sent with the next request only (never stored in the conversation)
     routes = settings.routes
     ri = 0
     dead: set = set()  # (kind, value) pairs ruled out this run: ("key", k), ("model", (url, m)), ("url", url)
@@ -184,10 +283,10 @@ def run_agent(settings: Settings, ctx: ToolContext, messages: list[dict], emit: 
             if waited[0] + wait > MAX_RATE_WAIT:
                 return False
             waited[0] += wait
-            emit({"type": "warn", "text": f"All free-tier limits hit; waiting {wait:.0f}s for {routes[nxt].label}."})
+            emit({"type": "recovered", "text": f"All free-tier limits hit; waiting {wait:.0f}s for {routes[nxt].label}."})
             _sleep(wait + 0.5)
         if nxt != ri:
-            emit({"type": "warn", "text": f"{cur.label} is {reason}; switching to {routes[nxt].label}."})
+            emit({"type": "recovered", "text": f"{cur.label} is {reason}; switching to {routes[nxt].label}."})
         ri = nxt
         return True
 
@@ -203,38 +302,51 @@ def run_agent(settings: Settings, ctx: ToolContext, messages: list[dict], emit: 
         r = routes[ri]
         _shrink_old_drafts(messages)
         client = clients.get((r.api_key, r.base_url)) or clients.setdefault((r.api_key, r.base_url), _client(replace(settings, api_key=r.api_key, base_url=r.base_url)))
+        resp = None
         try:
-            resp = _call_model(client, replace(settings, api_key=r.api_key, base_url=r.base_url, model=r.model), messages, tools)
+            resp = _call_model(client, replace(settings, api_key=r.api_key, base_url=r.base_url, model=r.model), messages + ([hint] if hint else []), tools)
+            hint = None
         except (openai.RateLimitError, openai.NotFoundError, openai.BadRequestError) as e:
             text = str(e)
-            # Groq returns 400 when the model emits a malformed tool call: retry, then try another model.
+            # Groq returns 400 when the model emits a malformed tool call. 1) repair it from failed_generation,
+            # 2) retry with a short correction, 3) move to another model.
             if any(m in text.lower() for m in MALFORMED):
-                if malformed_retries < 2:
+                repaired = _salvage_calls(e)
+                if repaired:
+                    hint = None
+                    emit({"type": "recovered", "text": f"Model's tool call was badly formatted; repaired it ({', '.join(c.function.name for c in repaired)}) and carried on."})
+                    resp = NS(choices=[NS(message=NS(content="", tool_calls=repaired))], usage=None)
+                elif malformed_retries < 2:
                     malformed_retries += 1
-                    emit({"type": "warn", "text": "Model produced a malformed tool call; retrying."})
+                    hint = {"role": "user", "content": "Your last tool call was rejected as malformed. Call the tools again using the standard "
+                            "function-calling format: an exact tool name from the list and the arguments as one valid JSON object."}
+                    emit({"type": "recovered", "text": f"Model's tool call was badly formatted; asking it to resend (retry {malformed_retries}/2)."})
                     turn -= 1
                     continue
-                malformed_retries = 0
-                dead.add(("model", (r.base_url, r.model)))
-                if advance("struggling with tool calls"):
-                    turn -= 1
-                    continue
-                return done({"type": "error", "message": "The model kept producing malformed tool calls. Try again."})
-            rate_limited = isinstance(e, openai.RateLimitError)
-            if rate_limited:
-                _cooldown[(r.api_key, r.base_url, r.model)] = time.time() + _retry_after(e)
-            missing = isinstance(e, openai.NotFoundError) or any(x in text for x in ("decommissioned", "model_not_found", "does not support tool", "No endpoints found"))
-            if rate_limited or missing:
-                if missing:
+                else:
+                    malformed_retries = 0
+                    hint = None
                     dead.add(("model", (r.base_url, r.model)))
-                last_error = "rate-limited" if rate_limited else "unavailable"
-                if advance(last_error):
-                    turn -= 1
-                    continue
+                    if advance("struggling with tool calls"):
+                        turn -= 1
+                        continue
+                    return done({"type": "error", "message": "Every available model kept sending malformed tool calls. Please press Try again."})
+            else:
+                rate_limited = isinstance(e, openai.RateLimitError)
                 if rate_limited:
-                    return done({"type": "error", "message": "Every configured LLM key/model is rate-limited right now. Wait ~30 seconds and try again, or add your own key in the sidebar."})
-                return done({"type": "error", "message": f"Model '{r.model}' isn't available at {r.provider}. Set LLM_MODEL to a current tool-calling model."})
-            return done({"type": "error", "message": f"The model request failed: {getattr(e, 'message', text)}"})
+                    _cooldown[(r.api_key, r.base_url, r.model)] = time.time() + _retry_after(e)
+                missing = isinstance(e, openai.NotFoundError) or any(x in text for x in ("decommissioned", "model_not_found", "does not support tool", "No endpoints found"))
+                if rate_limited or missing:
+                    if missing:
+                        dead.add(("model", (r.base_url, r.model)))
+                    last_error = "rate-limited" if rate_limited else "unavailable"
+                    if advance(last_error):
+                        turn -= 1
+                        continue
+                    if rate_limited:
+                        return done({"type": "error", "message": "Every configured LLM key/model is rate-limited right now. Wait ~30 seconds and try again, or add your own key in the sidebar."})
+                    return done({"type": "error", "message": f"Model '{r.model}' isn't available at {r.provider}. Set LLM_MODEL to a current tool-calling model."})
+                return done({"type": "error", "message": f"The model request failed: {getattr(e, 'message', text)}"})
         except openai.AuthenticationError:
             dead.add(("key", r.api_key))
             if advance("using a key that was rejected"):
@@ -262,7 +374,7 @@ def run_agent(settings: Settings, ctx: ToolContext, messages: list[dict], emit: 
         usage["completion_tokens"] += getattr(u, "completion_tokens", 0) or 0
 
         msg = resp.choices[0].message
-        calls = msg.tool_calls or []
+        calls = _normalize_calls(msg.tool_calls or [], turn)
         if msg.content and msg.content.strip():
             emit({"type": "thought", "text": msg.content.strip()})
         emit({"type": "llm", "text": f"model chose {len(calls)} tool call(s)", "ms": int((time.time() - t0) * 1000)})
@@ -276,9 +388,14 @@ def run_agent(settings: Settings, ctx: ToolContext, messages: list[dict], emit: 
         messages.append(assistant)
 
         if not calls:
-            if nudged:
-                return done({"type": "error", "message": "The agent stopped without producing a plan. Please try again or rephrase."})
-            nudged = True
+            # The model answered in prose instead of calling a tool. Nudge it; if it does that again, hand the
+            # conversation to another model before giving up.
+            nudges += 1
+            if nudges >= 2:
+                dead.add(("model", (r.base_url, r.model)))
+                if nudges > 3 or not advance("not calling tools"):
+                    return done({"type": "error", "message": "The agent stopped without producing a plan. Please try again or rephrase."})
+            emit({"type": "recovered", "text": "Model replied without calling a tool; nudging it to continue."})
             messages.append({"role": "user", "content": "Please continue using the tools and finish with submit_final_plan or ask_clarifying_question."})
             continue
 

@@ -80,7 +80,7 @@ def test_model_fallback_on_rate_limit(offline, monkeypatch):
     out = loop.run_agent(Settings("k", "https://api.groq.com/openai/v1", "primary", fallback_models=("backup",)), ctx, msgs, events.append)
     assert out["type"] == "plan" and out["model"] == "backup"
     assert seen[0] == "primary" and set(seen[1:]) == {"backup"}
-    assert any(e["type"] == "warn" and "switching to backup" in e["text"] for e in events)
+    assert any(e["type"] == "recovered" and "switching to backup" in e["text"] for e in events)
     assert out["usage"]["llm_calls"] >= 3
 
 

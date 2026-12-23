@@ -126,7 +126,7 @@ def build_server(http: bool = False, port: int = PORT) -> MCPServer:
         trace: list[str] = []
 
         def emit(e: dict) -> None:
-            if e["type"] in ("tool_end", "warn"):
+            if e["type"] in ("tool_end", "warn", "recovered"):
                 trace.append(f"{e.get('name') or 'warn'}: {e.get('summary') or e.get('text') or ''}"[:200])
 
         out = await anyio.to_thread.run_sync(lambda: run_agent(settings, tctx, msgs, emit))

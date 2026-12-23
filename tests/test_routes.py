@@ -59,7 +59,7 @@ def test_bad_key_falls_through_to_second_key(offline, monkeypatch):
     s = Settings("bad", GROQ, "big", extra_keys=("good",))
     out, seen, events = _run(monkeypatch, offline, s, lambda st: _err(openai.AuthenticationError, 401) if st.api_key == "bad" else None)
     assert out["type"] == "plan" and seen[0][0] == "bad" and {k for k, _ in seen[1:]} == {"good"}
-    assert not any("bad" in e.get("text", "") for e in events if e["type"] == "warn")
+    assert not any("bad" in e.get("text", "") for e in events if e["type"] in ("warn", "recovered"))
 
 
 def test_retired_model_is_skipped_on_every_key(offline, monkeypatch):
