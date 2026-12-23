@@ -53,7 +53,7 @@ The trade-off: features like memory stores, built-in tracing and many integratio
 | Geo / HTTP | `agent/geo.py` | Geocoding, weather, Overpass/Nominatim clients, 1-hour cache, Nominatim throttling |
 | Integrations | `agent/integrations.py` | OSRM routes, Wikipedia/Wikidata, air quality, Tavily, Google Maps links |
 | Config | `agent/config.py` | Reads keys from Streamlit secrets, env vars or `.env`; builds the ordered list of LLM routes |
-| Tests | `tests/` | 46 offline tests: scripted fake LLM, stubbed network |
+| Tests | `tests/` | 51 offline tests: scripted fake LLM, stubbed network |
 | Evals | `evals/run_evals.py` | 7 live scenarios against the real model, with property checks |
 
 ## 4. One request, step by step
@@ -154,7 +154,7 @@ All tools share a per-run `ToolContext` (`:19`): resolved city, preferences, eve
 |---|---|---|---|
 | `parse_preferences` | | Parses budget and time window, maps free-text constraints (regex), infers energy from mood, geocodes city and neighbourhood, flags vague or ambiguous input, records assumptions | Open-Meteo geocoding, Nominatim |
 | `ask_clarifying_question` | ✅ | One question with 2–4 quick replies; at most 2 per run | none |
-| `get_weather` | | Hourly rain/temperature, sunset, air quality for that Saturday | Open-Meteo forecast + air quality |
+| `get_weather` | | Hourly rain/temperature, sunset, air quality for that Saturday | Open-Meteo forecast + air quality; MET Norway if Open-Meteo fails |
 | `get_activity_options` | | Real places for the interests; drops bars if no-alcohol; sorts quiet first if avoiding crowds | Overpass → Nominatim → curated |
 | `get_food_options` | | Food spots; veg-only first for vegetarians | Overpass → Nominatim → curated |
 | `search_events` | | Web results for events that Saturday (marked unverified); offered only if a Tavily key exists | Tavily |
@@ -235,18 +235,19 @@ flowchart TD
 
 ## 9. External services and data sources
 
-**11 external services are called at runtime**, plus 2 that are only links or map tiles. All are free except DeepSeek (paid, optional); 4 need keys.
+**12 external services are called at runtime**, plus 2 that are only links or map tiles. All are free except DeepSeek (paid, optional); 4 need keys.
 
 | # | Service | Used for | Key? | Code |
 |---|---|---|---|---|
 | 0 | **DeepSeek** | LLM (primary when a key is set) | yes (optional, paid) | `agent/config.py`, `agent/loop.py` |
 | 1 | **Groq** | LLM (first fallback; primary without DeepSeek) | yes | same |
 | 2 | **OpenRouter** | LLM (backup) | yes (optional) | same |
-| 3 | **Open-Meteo Geocoding** | City → coordinates | no | `agent/geo.py:53` |
-| 4 | **Open-Meteo Forecast** | Hourly weather, sunset | no | `agent/geo.py:134` |
+| 3 | **Open-Meteo Geocoding** | City → coordinates | no | `agent/geo.py:54` |
+| 4 | **Open-Meteo Forecast** | Hourly weather, sunset. Retried once on 429/5xx/timeouts | no | `agent/geo.py:137` |
+| 4b | **MET Norway Locationforecast** (`api.met.no`) | Backup weather when Open-Meteo fails (it failed twice on Render; most likely rate-limiting of the shared hosting addresses, not confirmed). Reshaped to Open-Meteo's format; 6-hour blocks a few days out; rain chance estimated from forecast precipitation; sunrise/sunset computed locally (NOAA equations, `:188`) | no (identifying User-Agent) | `agent/geo.py:232` |
 | 5 | **Open-Meteo Air Quality** | US AQI forecast | no | `agent/integrations.py:99` |
-| 6 | **OSM Overpass** (2 mirrors) | Places by category near the city or neighbourhood | no | `agent/geo.py:16–17` |
-| 7 | **OSM Nominatim** | Neighbourhood geocoding; place search when Overpass is down. Throttled to 1 request/s per its policy | no | `agent/geo.py:19`, `:112` |
+| 6 | **OSM Overpass** (2 mirrors) | Places by category near the city or neighbourhood | no | `agent/geo.py:16–18` |
+| 7 | **OSM Nominatim** | Neighbourhood geocoding; place search when Overpass is down. Throttled to 1 request/s per its policy | no | `agent/geo.py:20`, `:113` |
 | 8 | **OSRM** (public demo server) | Real road routes, times and route line | no | `agent/integrations.py:30` |
 | 9 | **Wikipedia / Wikidata** | Short descriptions and photos of famous stops | no | `agent/integrations.py:60` |
 | 10 | **Tavily** | Web search for that Saturday's events | yes (optional) | `agent/integrations.py:132` |
@@ -265,7 +266,8 @@ flowchart TD
 |---|---|
 | LLM key invalid, model retired, rate limit | Automatic switch to another key/model/provider, noted in the trace |
 | Every LLM route exhausted | Friendly message: wait ~30s or add your own key |
-| Weather or air quality API down | Plan continues assuming fair weather, with an indoor Plan B |
+| Weather API down | Open-Meteo retried once, then MET Norway (the trace says "via MET Norway (backup)"). If both fail, the plan continues assuming fair weather with an indoor Plan B, and the trace shows both errors |
+| Air quality API down | Retried once, then the plan continues without AQI |
 | Overpass down | Nominatim, then curated data |
 | City not found / ambiguous | Clarifying question with suggestions |
 | Vague input | Clarifying question with 2–4 quick replies |
@@ -316,7 +318,7 @@ This is a demo, not production security. Production would use OAuth (short-lived
 
 ## 13. Testing and evaluation
 
-### Offline regression tests (`tests/`, 46 tests, about 1.5s)
+### Offline regression tests (`tests/`, 51 tests, about 1.5s)
 
 A **regression test** re-checks behaviour that already works, so a later change can't silently break it. These tests run with **no network and no real LLM**:
 
@@ -332,6 +334,7 @@ A **regression test** re-checks behaviour that already works, so a later change 
 | `test_app.py` | The Streamlit app renders a plan and handles refinement; no-key hint |
 | `test_features.py` | Share links (round trip, rejects garbage and oversized data), `safe_url` blocks `javascript:`, packing list, model fallback, eval harness |
 | `test_mcp.py` | Demo tokens accepted/rejected, per-client rate limit, MCP tools over an in-process client |
+| `test_weather.py` | Rate-limited Open-Meteo retried then MET Norway used (6-hour blocks spread to hours, showers → rain estimate), source shown in the trace, both down → both errors reported, no retry on other 4xx, computed sunrise/sunset match published times |
 | `test_recovery.py` | Malformed tool calls repaired from 5 broken formats, unknown tools never run, retry hint not stored, rejected draft shown as a revision, prose replies handed to another model, lenient args and names |
 
 ### Live evals (`evals/run_evals.py`)

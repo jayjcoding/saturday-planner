@@ -12,7 +12,7 @@ flowchart LR
     A -->|messages + tool schemas| L[LLM via OpenAI-compatible API<br/>DeepSeek V4.1 Flash → Groq → OpenRouter]
     L -->|tool calls| T{Tools}
     T --> P[parse_preferences]
-    T --> W[get_weather<br/>Open-Meteo + AQI]
+    T --> W[get_weather<br/>Open-Meteo + AQI<br/>MET Norway backup]
     T --> S[get_activity / food_options<br/>OSM Overpass → Nominatim → curated]
     T --> E[search_events<br/>Tavily, optional]
     T --> C[estimate_cost + validate_plan<br/>deterministic rules]
@@ -103,7 +103,8 @@ The deterministic tools keep the model honest: it can only use place ids that a 
 | Vague input / unknown city | Clarifying question with options |
 | Old city names (Bangalore, Bombay, Madras…) | Alias map before geocoding |
 | Overpass overloaded (common) | Circuit breaker → Nominatim → curated dataset (Bangalore, Mumbai, Delhi), labelled in the UI |
-| Weather / air quality / OSRM / Wikipedia down | Plan continues without them (heuristic travel times, no blurb) |
+| Weather API down | Open-Meteo retried once, then MET Norway as backup; if both fail, the plan assumes fair weather with an indoor Plan B |
+| Air quality / OSRM / Wikipedia down | Plan continues without them (heuristic travel times, no blurb) |
 | Tiny budget | Mostly-free plan, said plainly |
 | Plan breaks rules | Bounced to the model (max 2), then shown with warnings |
 | Rate limit / bad key / missing model / malformed tool call | Switch key/model automatically; malformed calls are repaired or retried. Only if every route fails: friendly message + "Try again" |
@@ -130,7 +131,7 @@ Results go to `evals/results.md`. Use `--model` to compare models, `--repeat 3` 
 make setup        # venv + deps
 make secrets      # creates .streamlit/secrets.toml; paste your Groq key (free: console.groq.com/keys). A .env file works too (see .env.example)
 make run          # http://localhost:8501
-make test         # 46 offline tests (no network, no LLM)
+make test         # 51 offline tests (no network, no LLM)
 make eval         # live evals against the real model (needs a key)
 ```
 

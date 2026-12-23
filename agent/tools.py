@@ -440,9 +440,10 @@ def get_weather(ctx: ToolContext, args: dict) -> dict:
     if not g or g.get("lat") is None:
         return {"result": {"available": False, "note": "City not resolved; skip weather and assume fair weather."}, "summary": "unavailable (city not resolved)"}
     try:
-        data = geo.saturday_weather(g["lat"], g["lon"], ctx.saturday)
+        data = geo.saturday_weather(g["lat"], g["lon"], ctx.saturday, tz=g.get("timezone"))
     except Exception as e:
-        return {"result": {"available": False, "note": f"Weather service failed ({type(e).__name__}); plan for fair weather and include an indoor Plan B."}, "summary": "weather API failed, continuing without it"}
+        return {"result": {"available": False, "note": f"Weather services failed ({e}); plan for fair weather and include an indoor Plan B."},
+                "summary": f"weather unavailable ({e}), continuing without it"}
     h = data.get("hourly", {})
     hourly = {}
     for t, temp, rain, code in zip(h.get("time", []), h.get("temperature_2m", []), h.get("precipitation_probability", []), h.get("weather_code", [])):
@@ -464,7 +465,10 @@ def get_weather(ctx: ToolContext, args: dict) -> dict:
     daily = data.get("daily") or {}
     sunset = (daily.get("sunset") or [""])[0][11:16] or None
     sunrise = (daily.get("sunrise") or [""])[0][11:16] or None
-    res = {"available": True, "date": ctx.saturday.isoformat(), "blocks": blocks, "sunrise": sunrise, "sunset": sunset}
+    source = data.get("source", "Open-Meteo")
+    res = {"available": True, "date": ctx.saturday.isoformat(), "blocks": blocks, "sunrise": sunrise, "sunset": sunset, "source": source}
+    if source != "Open-Meteo":
+        res["note"] = f"Open-Meteo was unavailable; forecast from {source} (rain chance estimated from forecast precipitation)."
     aq = integrations.air_quality(g["lat"], g["lon"], ctx.saturday)
     ctx.aqi = aq
     aqi_txt = ""
@@ -479,7 +483,8 @@ def get_weather(ctx: ToolContext, args: dict) -> dict:
     ctx.weather_summary = {"blocks": blocks, "sunrise": sunrise, "sunset": sunset, "air_quality": res.get("air_quality")}
     return {
         "result": res,
-        "summary": f"{aft['sky']}, ~{aft['temp_c']}°C, rain up to {max(b['rain_pct'] for b in blocks.values())}%, sunset {sunset}{aqi_txt}",
+        "summary": f"{aft['sky']}, ~{aft['temp_c']}°C, rain up to {max(b['rain_pct'] for b in blocks.values())}%, sunset {sunset}{aqi_txt}"
+                   + (f" · via {source} (backup)" if source != "Open-Meteo" else ""),
     }
 
 

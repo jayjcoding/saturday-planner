@@ -246,4 +246,4 @@ def render(plan: dict, key: str = "plan"):
         route_map(plan)
     with tab_share:
         share(plan, key)
-    st.caption("Places © OpenStreetMap contributors (ODbL) · Weather & air quality: Open-Meteo · Routes: OSRM · Blurbs: Wikipedia. Costs and crowd levels are estimates.")
+    st.caption("Places © OpenStreetMap contributors (ODbL) · Weather & air quality: Open-Meteo / MET Norway · Routes: OSRM · Blurbs: Wikipedia. Costs and crowd levels are estimates.")

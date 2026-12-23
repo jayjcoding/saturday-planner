@@ -23,7 +23,7 @@ def offline(monkeypatch):
     def fake_geocode(city):
         return [BENGALURU] if city.strip().lower() in ("bangalore", "bengaluru") else []
 
-    def fake_weather(lat, lon, day):
+    def fake_weather(lat, lon, day, tz=None):
         hours = [f"{day}T{h:02d}:00" for h in range(24)]
         return {"hourly": {"time": hours, "temperature_2m": [26] * 24, "precipitation_probability": [5] * 24, "weather_code": [1] * 24},
                 "daily": {"sunrise": [f"{day}T06:30"], "sunset": [f"{day}T18:00"]}}

@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from urllib.parse import quote
@@ -110,10 +111,13 @@ def air_quality(lat: float, lon: float, day: date) -> dict | None:
         cur = (d.get("current") or {}).get("us_aqi")
         return {"kind": "current", "current": cur} if cur is not None else None
 
-    try:
-        return _cached(f"aq:{lat:.2f},{lon:.2f}:{day}", fetch)
-    except Exception:
-        return None
+    for attempt in range(2):  # retried once: Open-Meteo can briefly rate-limit a shared server IP
+        try:
+            return _cached(f"aq:{lat:.2f},{lon:.2f}:{day}", fetch)
+        except Exception:
+            if attempt == 0:
+                time.sleep(1)
+    return None
 
 
 def aqi_label(aqi: float | None) -> str:

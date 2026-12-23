@@ -219,7 +219,7 @@ with st.sidebar:
             f"- {'✅' if settings.api_key else '❌'} **LLM**: `{settings.model}` on {settings.provider_name}{' (your key)' if settings.byok else ''}",
             *([f"- 🔁 **Fallbacks**: {settings.describe()}"] if settings.api_key and len(settings.routes) > 1 else []),
             "- ✅ **Places**: OpenStreetMap (Overpass / Nominatim)",
-            "- ✅ **Weather, sunset & air quality**: Open-Meteo",
+            "- ✅ **Weather, sunset & air quality**: Open-Meteo (MET Norway backup)",
             "- ✅ **Road routes**: OSRM",
             "- ✅ **Place blurbs & photos**: Wikipedia",
             f"- {'✅' if settings.tavily_api_key else '⚪'} **Live events**: Tavily{'' if settings.tavily_api_key else ' (add a key)'}",
