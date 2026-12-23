@@ -12,6 +12,9 @@ from datetime import date
 from . import geo, integrations, places, planning
 
 MAX_CLARIFICATIONS = 2
+MAX_VALIDATIONS = 3  # after this many validate_plan calls, the tool tells the model to submit
+TOTAL_BUDGET = r"\btotal\b|for (all|us|everyone|the (group|family|lot))|altogether|combined|between us|in all"
+PER_PERSON_BUDGET = r"\beach\b|per (person|head)|/ ?(person|head)|\bpp\b|a head"
 MAX_REVISIONS = 2
 
 
@@ -29,6 +32,7 @@ class ToolContext:
     events: list[dict] = field(default_factory=list)
     clarifications: int = 0
     rejected_submissions: int = 0
+    validations: int = 0
 
 
 class ToolError(Exception):
@@ -58,7 +62,8 @@ TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {
                     "city": {"type": "string"},
-                    "budget": {"type": "string", "description": "raw budget text, e.g. '2000', '2k', 'cheap'"},
+                    "budget": {"type": "string", "description": "raw budget text as the user wrote it, e.g. '2000', '2k each', '4000 total', 'cheap'"},
+                    "budget_basis": {"type": "string", "enum": ["per_person", "total"], "description": "for groups: per_person if the user said each/per person, total if total/for all of us; omit if unclear (treated as per person)"},
                     "available_time": {"type": "string", "description": "raw time text, e.g. '4 hours', 'afternoon', '2pm-7pm'"},
                     "start_time": {"type": "string", "description": "HH:MM if the user implied one"},
                     "mood": {"type": "string"},
@@ -347,6 +352,21 @@ def parse_preferences(ctx: ToolContext, args: dict) -> dict:
         assumptions.append(f"Time not given; assuming {minutes // 60} hours from {start}.")
     group = max(1, int(args.get("group_size") or 1))
     group_type = args.get("group_type") or ("solo" if group == 1 else None)
+    budget_basis = None
+    if group > 1:
+        # Costs are estimated for the whole group, so budget_inr is always the group total.
+        raw_b = str(args.get("budget") or "").lower()
+        basis = args.get("budget_basis")
+        if re.search(TOTAL_BUDGET, raw_b):
+            basis = "total"
+        elif re.search(PER_PERSON_BUDGET, raw_b):
+            basis = "per_person"
+        budget_basis = basis if basis in ("per_person", "total") else "per_person"
+        if budget_basis == "per_person":
+            assumptions.append(f"Budget read as ₹{budget} per person × {group} people = ₹{budget * group} in total.")
+            budget *= group
+        else:
+            assumptions.append(f"Budget read as ₹{budget} in total for {group} people (about ₹{budget // group} each).")
     if group_type == "family" and "kid_friendly" not in constraints and re.search(r"kid|child", joined + " ".join(raw_constraints).lower()):
         constraints.append("kid_friendly")
     pace = args.get("pace") if args.get("pace") in planning.PACE_MAX_STOPS else ("relaxed" if energy == "low" else "balanced")
@@ -357,6 +377,7 @@ def parse_preferences(ctx: ToolContext, args: dict) -> dict:
     result = {
         "city": city or None,
         "budget_inr": budget,
+        "budget_basis": budget_basis,
         "start_time": start,
         "end_time": planning.fmt(planning.to_min(start) + minutes),
         "available_minutes": minutes,
@@ -409,7 +430,7 @@ def parse_preferences(ctx: ToolContext, args: dict) -> dict:
     result["vague"] = (not city) or result.get("city_not_found", False) or (not interests and not mood and len(missing) >= 2)
     ctx.prefs = result
     summary = (
-        f"{result.get('city_resolved') or city or '?'} · ₹{budget} · {start}-{result['end_time']} · "
+        f"{result.get('city_resolved') or city or '?'} · ₹{budget}{f' for {group} people' if group > 1 else ''} · {start}-{result['end_time']} · "
         f"energy {energy} · {pace} · {transport} · {', '.join(constraints) or 'no constraints'}"
         + (f" · near {result['area_resolved']}" if result.get("area_resolved") else "")
         + (" · VAGUE" if result["vague"] else "")
@@ -583,6 +604,10 @@ def estimate_cost(ctx: ToolContext, args: dict) -> dict:
 def validate_plan(ctx: ToolContext, args: dict) -> dict:
     _need_prefs(ctx)
     v = planning.validate(_items(args), ctx.places, ctx.prefs, ctx.weather_hourly, ctx.aqi)
+    ctx.validations += 1
+    if ctx.validations >= MAX_VALIDATIONS:  # models sometimes re-check passing drafts over and over
+        v = {**v, "next_step": "Stop validating. " + ("This draft passes: call submit_final_plan with it now (it re-runs every check)."
+                                                     if v["ok"] else "Fix the listed problems and call submit_final_plan directly; it re-checks everything.")}
     s = "✅ passed" if v["ok"] else f"❌ {len(v['fails'])} problem(s): {v['fails'][0]}"
     if v["warnings"]:
         s += f" · {len(v['warnings'])} warning(s)"
@@ -600,6 +625,23 @@ def ask_clarifying_question(ctx: ToolContext, args: dict) -> dict:
     ctx.clarifications += 1
     opts = [str(o) for o in (args.get("options") or [])][:4]
     return {"result": {"question": q, "options": opts}, "summary": f"asked: {q}"}
+
+
+def _merge_assumptions(ours: list[str], model: list[str]) -> list[str]:
+    """The model often restates the budget/time assumptions parse_preferences already made: keep ours, drop the repeat."""
+    ours_low = [x.lower() for x in ours]
+    has_budget = any(x.startswith(("budget read as", "budget not given")) for x in ours_low)
+    has_time = any(x.startswith("time not given") for x in ours_low)
+    out = list(ours)
+    for a in model:
+        low = str(a).lower()
+        if has_budget and "budget" in low and re.search(r"per person|each|total|×", low):
+            continue
+        if has_time and "assum" in low and re.search(r"\bhours?\b", low):
+            continue
+        if a not in out:
+            out.append(a)
+    return out
 
 
 def submit_final_plan(ctx: ToolContext, args: dict) -> dict:
@@ -668,7 +710,7 @@ def submit_final_plan(ctx: ToolContext, args: dict) -> dict:
         "available_minutes": ctx.prefs.get("available_minutes"),
         "tradeoffs": args.get("tradeoffs") or [],
         "plan_b": args.get("plan_b"),
-        "assumptions": (ctx.prefs.get("assumptions") or []) + (args.get("assumptions") or []),
+        "assumptions": _merge_assumptions(ctx.prefs.get("assumptions") or [], args.get("assumptions") or []),
         "warnings": ([] if v["ok"] else v["fails"]) + v["warnings"] + route_warnings,
         "city": ctx.prefs.get("city_resolved") or ctx.prefs.get("city"),
         "area": ctx.prefs.get("area_resolved"),

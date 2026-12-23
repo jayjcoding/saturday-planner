@@ -131,7 +131,7 @@ Results go to `evals/results.md`. Use `--model` to compare models, `--repeat 3` 
 make setup        # venv + deps
 make secrets      # creates .streamlit/secrets.toml; paste your Groq key (free: console.groq.com/keys). A .env file works too (see .env.example)
 make run          # http://localhost:8501
-make test         # 51 offline tests (no network, no LLM)
+make test         # 56 offline tests (no network, no LLM)
 make eval         # live evals against the real model (needs a key)
 ```
 

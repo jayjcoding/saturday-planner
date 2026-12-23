@@ -53,7 +53,7 @@ The trade-off: features like memory stores, built-in tracing and many integratio
 | Geo / HTTP | `agent/geo.py` | Geocoding, weather, Overpass/Nominatim clients, 1-hour cache, Nominatim throttling |
 | Integrations | `agent/integrations.py` | OSRM routes, Wikipedia/Wikidata, air quality, Tavily, Google Maps links |
 | Config | `agent/config.py` | Reads keys from Streamlit secrets, env vars or `.env`; builds the ordered list of LLM routes |
-| Tests | `tests/` | 51 offline tests: scripted fake LLM, stubbed network |
+| Tests | `tests/` | 56 offline tests: scripted fake LLM, stubbed network |
 | Evals | `evals/run_evals.py` | 7 live scenarios against the real model, with property checks |
 
 ## 4. One request, step by step
@@ -168,7 +168,7 @@ All tools share a per-run `ToolContext` (`:19`): resolved city, preferences, eve
 
 ### What it is
 
-`validate_plan` (`agent/tools.py:578`) is a thin tool wrapper around `planning.validate()` (`agent/planning.py:156`). It's deterministic Python: no LLM, same input, same answer. It returns:
+`validate_plan` (`agent/tools.py:604`) is a thin tool wrapper around `planning.validate()` (`agent/planning.py:165`). It's deterministic Python: no LLM, same input, same answer. It returns:
 
 ```json
 {"ok": false,
@@ -188,23 +188,28 @@ LLMs are unreliable at exactly these things: clock arithmetic, distances, readin
 
 | # | Check | Result | Code |
 |---|---|---|---|
-| 1 | Plan has items; times are valid `HH:MM` | fail | `planning.py:162–169` |
-| 2 | Each item ends after it starts; no overlap with the previous one | fail | `:170–175` |
-| 3 | Starts and ends inside the user's free window (±15 min) | fail | `:177–182` |
-| 4 | **Every `place_id` was returned by a search tool** (no invented venues) | fail | `:189–191` |
-| 5 | Each hop ≤ 45 min (`MAX_LEG_MIN`) | fail | `:196–198` |
-| 6 | Gap between stops ≥ travel time (−5 min slack) | fail | `:199–200` |
-| 7 | Open at that time on Saturday (parsed OSM `opening_hours`) | fail if closed, warning if unknown (parks exempt) | `:201–205` |
-| 8 | Vegetarian: no meat-focused place | fail; warning if veg is unverified | `:206–211` |
-| 9 | Avoid crowds: no "high"-crowd place | fail | `:212–213` |
-| 10 | No alcohol: no bar or pub | fail | `:214–215` |
-| 11 | Rain ≥ 60% at an outdoor stop | warning ("mention an indoor Plan B") | `:216–219` |
-| 12 | Air quality > 150 at an outdoor stop | warning | `:220–223` |
-| 13 | Total > budget × 1.25 | fail; over budget by less → warning ("explain the trade-off") | `:226–233` |
-| 14 | More stops than the pace allows (relaxed 3, balanced 4, packed 6) | warning | `:235–238` |
-| 15 | Low energy and over 60 min of travel in total | warning | `:239–241` |
+| 1 | Plan has items; times are valid `HH:MM` | fail | `planning.py:170–177` |
+| 2 | Each item ends after it starts; no overlap with the previous one | fail | `:178–182` |
+| 3 | Starts and ends inside the user's free window (±15 min) | fail | `:184–189` |
+| 4 | **Every `place_id` was returned by a search tool** (no invented venues) | fail | `:196–199` |
+| 5 | A stop at a real place lasts at least 15 min (`MIN_STOP_MIN`); no "10-minute wind-down" filler | fail | `:203–204` |
+| 6 | Each hop ≤ 45 min (`MAX_LEG_MIN`) | fail | `:208–209` |
+| 7 | Gap between stops ≥ travel time (−5 min slack) | fail | `:210–211` |
+| 8 | Open at that time on Saturday (parsed OSM `opening_hours`) | fail if closed, warning if unknown (parks exempt) | `:212–216` |
+| 9 | Vegetarian: no meat-focused place | fail; warning if veg is unverified | `:217–222` |
+| 10 | Avoid crowds: no "high"-crowd place | fail | `:223–224` |
+| 11 | No alcohol: no bar or pub | fail | `:225–226` |
+| 12 | Rain ≥ 60% at an outdoor stop | warning ("mention an indoor Plan B") | `:227–230` |
+| 13 | Air quality > 150 at an outdoor stop | warning | `:231–234` |
+| 14 | Total > budget × 1.25 | fail; over budget by less → warning ("explain the trade-off") | `:237–244` |
+| 15 | More stops than the pace allows (relaxed 3, balanced 4, packed 6) | warning | `:246–249` |
+| 16 | Low energy and over 60 min of travel in total | warning | `:250–252` |
 
-**How travel time is estimated** (`travel_leg`, `planning.py:96`):
+**Budgets for groups.** Costs are estimated for the whole group, so `budget_inr` is always the **group total**. `parse_preferences` reads the budget as **per person** unless it says "total", "for all of us" and similar (or the model passes `budget_basis: "total"`). That matches the form's "Budget per person" label. The reading is shown in the plan's assumptions, e.g. "Budget read as ₹1500 per person × 2 people = ₹3000 in total."
+
+**Re-checking limit.** After 3 `validate_plan` calls in a run (`MAX_VALIDATIONS`), the result carries a `next_step` telling the model to submit. `submit_final_plan` re-runs every check anyway, so extra validation only costs LLM calls.
+
+**How travel time is estimated** (`travel_leg`, `planning.py:105`):
 - straight-line distance × 1.3 for roads;
 - under 1 km is a walk at about 13 min/km;
 - auto/cab at 18 km/h + 5 min to hail;
@@ -213,7 +218,7 @@ LLMs are unreliable at exactly these things: clock arithmetic, distances, readin
 
 After acceptance, `submit_final_plan` replaces these with **real OSRM road times** and warns if a gap is tighter than the real route.
 
-**How opening hours are read** (`saturday_hours`, `planning.py:43`): handles the common OSM forms (`Mo-Su 09:00-21:00`, `Sa 10:00-14:00; Su off`, `24/7`, multiple ranges). Anything it can't parse becomes *unknown*: a warning, never a false "closed".
+**How opening hours are read** (`saturday_hours`, `planning.py:44`): handles the common OSM forms (`Mo-Su 09:00-21:00`, `Sa 10:00-14:00; Su off`, `24/7`, multiple ranges, holiday tags like `Mo-Su,PH 08:00-22:00`, open-ended `11:00+`). Anything it can't parse becomes *unknown*: a warning, never a false "closed". (An earlier version read `PH` day lists and `11:00+` as closed, which made the model re-plan around open cafés; found in a live run and fixed.)
 
 ### The validate → reject → fix loop
 
@@ -230,7 +235,7 @@ flowchart TD
 ```
 
 - The model gets the exact reasons ("only 0 min between X and Y but travel takes ~12 min"), so it can make a targeted fix.
-- After 2 rejections (`MAX_REVISIONS`, `tools.py:15`) the plan is accepted with the problems listed as visible warnings. The user always gets an answer, with honest caveats, instead of an endless loop.
+- After 2 rejections (`MAX_REVISIONS`, `tools.py:18`) the plan is accepted with the problems listed as visible warnings. The user always gets an answer, with honest caveats, instead of an endless loop.
 - The demo video shows this loop: the first draft is rejected for a too-tight gap, and the agent fixes it.
 
 ## 9. External services and data sources
@@ -318,7 +323,7 @@ This is a demo, not production security. Production would use OAuth (short-lived
 
 ## 13. Testing and evaluation
 
-### Offline regression tests (`tests/`, 51 tests, about 1.5s)
+### Offline regression tests (`tests/`, 56 tests, about 1.5s)
 
 A **regression test** re-checks behaviour that already works, so a later change can't silently break it. These tests run with **no network and no real LLM**:
 
@@ -327,8 +332,8 @@ A **regression test** re-checks behaviour that already works, so a later change 
 
 | File | What it locks in |
 |---|---|
-| `test_planning.py` | Budget/time parsing, opening hours, travel modes, every validation rule (unknown place ID rejected, too far, outside window, constraints) |
-| `test_parsing.py` | Preference parsing |
+| `test_planning.py` | Budget/time parsing, opening hours, travel modes, every validation rule (unknown place ID rejected, too far, outside window, constraints, stops under 15 min) |
+| `test_parsing.py` | Preference parsing, group budgets (per person vs total), opening hours incl. holiday tags and open-ended times, repeated assumptions dropped, validate-then-submit hint |
 | `test_agent.py` | Full run including a **rejected draft then fix**; unknown city → question; missing key handled gracefully |
 | `test_routes.py` | Fallback routing: DeepSeek primary then Groq then OpenRouter (and `LLM_PRIMARY=groq`), DeepSeek thinking turned off, out-of-credit 402 → next provider, bad key → next key, retired model skipped, rate limit → OpenRouter, everything limited → friendly error, 413, malformed tool calls, cooldown carried to the next run, null optional args, draft stubbing |
 | `test_app.py` | The Streamlit app renders a plan and handles refinement; no-key hint |

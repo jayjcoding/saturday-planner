@@ -75,7 +75,8 @@ def metrics(plan: dict):
     budget = plan.get("budget_inr")
     m1, m2, m3, m4 = st.columns(4)
     over = budget is not None and t["total_inr"] > budget
-    m1.metric("Est. cost", f"₹{t['total_inr']:,}", (f"₹{abs(budget - t['total_inr']):,} {'over' if over else 'left'}") if budget is not None else None,
+    n = (plan.get("prefs") or {}).get("group_size") or 1
+    m1.metric("Est. cost" + (f" ({n} people)" if n > 1 else ""), f"₹{t['total_inr']:,}", (f"₹{abs(budget - t['total_inr']):,} {'over' if over else 'left'}") if budget is not None else None,
               delta_color="inverse" if over else "normal")
     m2.metric("Duration", f"{t['span_min'] // 60}h {t['span_min'] % 60:02d}m", f"of {plan['available_minutes'] // 60}h {plan['available_minutes'] % 60:02d}m free", delta_color="off", delta_arrow="off")
     m3.metric("Travel", f"{t['travel_min']} min", f"₹{t['travel_inr']} fares", delta_color="off", delta_arrow="off")

@@ -44,3 +44,18 @@ def test_budget_over():
     prefs = dict(PREFS, budget_inr=100, constraints=[])
     v = planning.validate([item("a", "15:00", "16:00"), item("b", "17:00", "18:00")], PLACES, prefs, None)
     assert any("over the" in f for f in v["fails"])
+
+
+def test_short_stop_at_a_real_place_is_rejected():
+    from agent.planning import validate
+    from agent.places import fallback_places
+
+    ps = {p["id"]: p for p in fallback_places("Bangalore", ["park", "cafe"], None)}
+    park = next(p for p in ps.values() if p["category"] == "park")
+    prefs = {"start_time": "15:00", "available_minutes": 240, "constraints": [], "budget_inr": 2000}
+    items = [{"place_id": park["id"], "title": "Walk", "start": "15:00", "end": "16:00"},
+             {"place_id": None, "title": "Head home", "start": "16:00", "end": "16:05"},  # generic step: fine
+             {"place_id": park["id"], "title": "Wind down", "start": "16:10", "end": "16:20"}]
+    fails = validate(items, ps, prefs, None)["fails"]
+    assert any("'Wind down' is only 10 min" in f for f in fails)
+    assert not any("Head home" in f for f in fails)

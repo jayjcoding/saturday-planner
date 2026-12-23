@@ -10,6 +10,7 @@ SAT = 5
 ROAD_FACTOR = 1.3      # straight-line -> road distance
 CITY_KMPH = 18         # Saturday city traffic
 MAX_LEG_MIN = 45
+MIN_STOP_MIN = 15  # a stop at a real place shorter than this isn't a realistic suggestion
 
 
 def to_min(hhmm: str) -> int:
@@ -49,33 +50,41 @@ def saturday_hours(oh: str | None) -> list[tuple[int, int]] | None:
         return [(0, 1440)]
     result = None
     saw_day_rule = False
+    sat_unreadable = False  # a rule covers Saturday but its times aren't in a format we read
     for rule in oh.split(";"):
         rule = rule.strip()
         if not rule:
             continue
-        m = re.match(r"^((?:(?:Mo|Tu|We|Th|Fr|Sa|Su)(?:-(?:Mo|Tu|We|Th|Fr|Sa|Su))?,?\s*)+)\s*(.*)$", rule)
-        if m:
+        # day list, e.g. "Mo-Fr", "Sa,Su", "Mo-Su,PH" (PH/SH = public/school holidays, not weekdays)
+        m = re.match(r"^((?:(?:Mo|Tu|We|Th|Fr|Sa|Su|PH|SH)(?:-(?:Mo|Tu|We|Th|Fr|Sa|Su))?\s*,?\s*)+)\s*(.*)$", rule)
+        if m and re.search(r"Mo|Tu|We|Th|Fr|Sa|Su", m.group(1)):
             days, times = m.group(1).strip().rstrip(","), m.group(2).strip()
             saw_day_rule = True
             if not _day_spec_has_saturday(days):
                 continue
+        elif m:
+            continue  # holiday-only rule, e.g. "PH off"
         elif re.match(r"^\d", rule):
             times = rule
         else:
-            continue  # PH rules, sunrise-sunset, etc.
+            continue  # sunrise-sunset, comments, etc.
         if times.lower() in ("off", "closed"):
             result = []
             continue
         spans = []
         for t in times.split(","):
-            tm = re.match(r"^\s*(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\+?\s*$", t)
-            if not tm:
+            tm = re.match(r"^\s*(\d{1,2}:\d{2})\s*(?:-\s*(\d{1,2}:\d{2}))?\+?\s*$", t)
+            if not tm or (tm.group(2) is None and not t.strip().endswith("+")):
                 spans = None
                 break
-            s, e = to_min(tm.group(1)), to_min(tm.group(2))
-            spans.append((s, e if e > s else 1440))
-        if spans is not None:
-            result = spans
+            s_, e_ = to_min(tm.group(1)), to_min(tm.group(2)) if tm.group(2) else 1440  # "11:00+" = open-ended
+            spans.append((s_, e_ if e_ > s_ else 1440))
+        if spans is None:
+            sat_unreadable = True
+        else:
+            result, sat_unreadable = spans, False
+    if result is None and sat_unreadable:
+        return None  # unknown, not closed: the plan gets a "check the hours" warning instead of a rejection
     if result is None and saw_day_rule:
         return []  # day-specific rules exist but none covers Saturday -> closed
     return result
@@ -191,6 +200,8 @@ def validate(items: list[dict], places: dict[str, dict], prefs: dict, weather_ho
         if not p:
             continue
         activity_count += 1
+        if 0 < e - s < MIN_STOP_MIN:
+            fails.append(f"'{it.get('title')}' is only {e - s} min. Give each stop at least {MIN_STOP_MIN} minutes or drop it.")
         if prev_p:
             leg = travel_leg(prev_p, p, transport)
             gap = s - prev_end
