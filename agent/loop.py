@@ -58,6 +58,14 @@ def _max_tokens(settings: Settings, messages: list[dict], tools: list[dict]) -> 
     return 4096
 
 
+def _extra_body(settings: Settings) -> dict | None:
+    # DeepSeek thinks by default, and in thinking mode with tools it 400s unless every earlier turn's reasoning_content
+    # is sent back. A planner doesn't need it: non-thinking mode is faster, cheaper and honours temperature.
+    if "deepseek" in settings.base_url:
+        return {"thinking": {"type": "disabled"}}
+    return None
+
+
 def _call_model(client: openai.OpenAI, settings: Settings, messages: list[dict], tools: list[dict]):
     return client.chat.completions.create(
         model=settings.model,
@@ -66,6 +74,7 @@ def _call_model(client: openai.OpenAI, settings: Settings, messages: list[dict],
         tool_choice="auto",
         temperature=0.4,
         max_tokens=_max_tokens(settings, messages, tools),
+        extra_body=_extra_body(settings),
     )
 
 
@@ -356,9 +365,16 @@ def run_agent(settings: Settings, ctx: ToolContext, messages: list[dict], emit: 
         except (openai.APIConnectionError, openai.APITimeoutError, openai.InternalServerError, openai.APIStatusError) as e:
             # provider down -> skip all its routes; other statuses (e.g. Groq's 413 "request too large" for a
             # small per-minute token budget) -> just try the next route
-            if getattr(e, "status_code", None) == 413:  # request bigger than this route's tokens-per-minute
+            status = getattr(e, "status_code", None)
+            if status == 413:  # request bigger than this route's tokens-per-minute
                 _cooldown[(r.api_key, r.base_url, r.model)] = time.time() + 60
                 dead.add(("model", (r.base_url, r.model)))
+            elif status == 402:  # paid provider (e.g. DeepSeek) out of credit: this key is done for the run
+                dead.add(("key", r.api_key))
+                if advance("out of credit"):
+                    turn -= 1
+                    continue
+                return done({"type": "error", "message": f"The {r.provider} account is out of credit and no other LLM route is available. Top it up or add another key."})
             elif not isinstance(e, openai.APIStatusError) or isinstance(e, openai.InternalServerError):
                 dead.add(("url", r.base_url))
             if advance("not responding" if ("url", r.base_url) in dead else f"returning error {getattr(e, 'status_code', '')}"):

@@ -9,7 +9,7 @@ An AI agent that plans a realistic Saturday outing from your city, neighbourhood
 ```mermaid
 flowchart LR
     U[User: form / free text / refine chat] --> A[Streamlit app]
-    A -->|messages + tool schemas| L[LLM via OpenAI-compatible API<br/>Groq → fallback models]
+    A -->|messages + tool schemas| L[LLM via OpenAI-compatible API<br/>DeepSeek V4.1 Flash → Groq → OpenRouter]
     L -->|tool calls| T{Tools}
     T --> P[parse_preferences]
     T --> W[get_weather<br/>Open-Meteo + AQI]
@@ -130,7 +130,7 @@ Results go to `evals/results.md`. Use `--model` to compare models, `--repeat 3` 
 make setup        # venv + deps
 make secrets      # creates .streamlit/secrets.toml; paste your Groq key (free: console.groq.com/keys). A .env file works too (see .env.example)
 make run          # http://localhost:8501
-make test         # 43 offline tests (no network, no LLM)
+make test         # 46 offline tests (no network, no LLM)
 make eval         # live evals against the real model (needs a key)
 ```
 
@@ -180,6 +180,9 @@ python mcp_server.py --http          # http://127.0.0.1:8765/mcp with demo beare
 
 | Variable | Default |
 |---|---|
+| `DEEPSEEK_API_KEY` | — (optional, paid; when set, DeepSeek V4.1 Flash is the **primary** model and everything below becomes its fallback) |
+| `DEEPSEEK_MODELS` | `deepseek-flash` (DeepSeek V4.1 Flash) |
+| `LLM_PRIMARY` | `deepseek` when a DeepSeek key is set; `groq` keeps Groq first and DeepSeek second |
 | `LLM_API_KEY` (or `GROQ_API_KEY`) | — |
 | `LLM_BASE_URL` | `https://api.groq.com/openai/v1` |
 | `LLM_MODEL` | `openai/gpt-oss-120b` |

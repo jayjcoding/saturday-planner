@@ -14,7 +14,7 @@ The planner is a **tool-calling agent** written in plain Python, with no agent f
 flowchart LR
     UI[Streamlit web app<br/>app.py] --> LOOP
     MCP[MCP server<br/>mcp_server.py] --> LOOP
-    LOOP[Agent loop<br/>agent/loop.py] <-->|chat + tool schemas / tool calls| LLM[LLM<br/>Groq → OpenRouter]
+    LOOP[Agent loop<br/>agent/loop.py] <-->|chat + tool schemas / tool calls| LLM[LLM<br/>DeepSeek → Groq → OpenRouter]
     LOOP -->|runs| TOOLS[9 tools<br/>agent/tools.py]
     TOOLS --> RULES[Plan rules<br/>agent/planning.py]
     TOOLS --> DATA[(Live data<br/>OSM · Open-Meteo · OSRM · Wikipedia · Tavily)]
@@ -53,7 +53,7 @@ The trade-off: features like memory stores, built-in tracing and many integratio
 | Geo / HTTP | `agent/geo.py` | Geocoding, weather, Overpass/Nominatim clients, 1-hour cache, Nominatim throttling |
 | Integrations | `agent/integrations.py` | OSRM routes, Wikipedia/Wikidata, air quality, Tavily, Google Maps links |
 | Config | `agent/config.py` | Reads keys from Streamlit secrets, env vars or `.env`; builds the ordered list of LLM routes |
-| Tests | `tests/` | 43 offline tests: scripted fake LLM, stubbed network |
+| Tests | `tests/` | 46 offline tests: scripted fake LLM, stubbed network |
 | Evals | `evals/run_evals.py` | 7 live scenarios against the real model, with property checks |
 
 ## 4. One request, step by step
@@ -118,15 +118,19 @@ Every arrow inside the loop also emits a **trace event** (`tool_start`, `tool_en
 
 **Providers.** Any OpenAI-compatible chat API works. This deployment uses:
 
-| Provider | Models (free tier) | Role |
+| Provider | Models | Role |
 |---|---|---|
-| **Groq** (`api.groq.com/openai/v1`) | `openai/gpt-oss-120b` (primary), `openai/gpt-oss-20b`, `qwen/qwen3.8-27b` | Fast: about 1s per step |
+| **DeepSeek** (`api.deepseek.com`) | `deepseek-flash` = DeepSeek V4.1 Flash | **Primary** whenever `DEEPSEEK_API_KEY` is set. Paid but cheap (about $0.15 / $0.60 per 1M input/output tokens off-peak), with no free-tier per-minute limits. Called with thinking **off** (`extra_body={"thinking": {"type": "disabled"}}`, `loop.py` `_extra_body`): in thinking mode with tools DeepSeek requires every earlier `reasoning_content` to be sent back, or it returns 400 |
+| **Groq** (`api.groq.com/openai/v1`) | `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b` (free tier) | First fallback (primary if there's no DeepSeek key). Fast: about 1s per step |
 | **OpenRouter** (`openrouter.ai/api/v1`) | `nvidia/nemotron-3-ultra-550b-a55b:free`, `meta/muse-ember-1.1:free`, `nvidia/nemotron-3.5-super-vl:free`, `z-ai/glm-5.3:free` | Backup: 20–60s per step |
 | Generic | Any `FALLBACK_BASE_URL` + `FALLBACK_API_KEY` + `FALLBACK_MODEL` | Optional extra |
 
 **Routes.** `agent/config.py` builds an ordered list of *routes* (key × provider × model):
-1. for each Groq model, each Groq key;
-2. then each OpenRouter model, each OpenRouter key.
+1. each DeepSeek model, each DeepSeek key (`_with_deepseek`);
+2. then for each Groq model, each Groq key;
+3. then each OpenRouter model, each OpenRouter key.
+
+`LLM_PRIMARY=groq` puts Groq first and DeepSeek second. A DeepSeek account out of credit returns `402`: that key is ruled out for the run and the next route takes over.
 
 **Switching rules** (`agent/loop.py:303–369`):
 
@@ -231,11 +235,12 @@ flowchart TD
 
 ## 9. External services and data sources
 
-**10 external services are called at runtime**, plus 2 that are only links or map tiles. All are free; 2 need keys.
+**11 external services are called at runtime**, plus 2 that are only links or map tiles. All are free except DeepSeek (paid, optional); 4 need keys.
 
 | # | Service | Used for | Key? | Code |
 |---|---|---|---|---|
-| 1 | **Groq** | LLM (primary) | yes | `agent/config.py`, `agent/loop.py` |
+| 0 | **DeepSeek** | LLM (primary when a key is set) | yes (optional, paid) | `agent/config.py`, `agent/loop.py` |
+| 1 | **Groq** | LLM (first fallback; primary without DeepSeek) | yes | same |
 | 2 | **OpenRouter** | LLM (backup) | yes (optional) | same |
 | 3 | **Open-Meteo Geocoding** | City → coordinates | no | `agent/geo.py:53` |
 | 4 | **Open-Meteo Forecast** | Hourly weather, sunset | no | `agent/geo.py:134` |
@@ -311,7 +316,7 @@ This is a demo, not production security. Production would use OAuth (short-lived
 
 ## 13. Testing and evaluation
 
-### Offline regression tests (`tests/`, 43 tests, about 1.5s)
+### Offline regression tests (`tests/`, 46 tests, about 1.5s)
 
 A **regression test** re-checks behaviour that already works, so a later change can't silently break it. These tests run with **no network and no real LLM**:
 
@@ -323,7 +328,7 @@ A **regression test** re-checks behaviour that already works, so a later change 
 | `test_planning.py` | Budget/time parsing, opening hours, travel modes, every validation rule (unknown place ID rejected, too far, outside window, constraints) |
 | `test_parsing.py` | Preference parsing |
 | `test_agent.py` | Full run including a **rejected draft then fix**; unknown city → question; missing key handled gracefully |
-| `test_routes.py` | Fallback routing: bad key → next key, retired model skipped, rate limit → OpenRouter, everything limited → friendly error, 413, malformed tool calls, cooldown carried to the next run, null optional args, draft stubbing |
+| `test_routes.py` | Fallback routing: DeepSeek primary then Groq then OpenRouter (and `LLM_PRIMARY=groq`), DeepSeek thinking turned off, out-of-credit 402 → next provider, bad key → next key, retired model skipped, rate limit → OpenRouter, everything limited → friendly error, 413, malformed tool calls, cooldown carried to the next run, null optional args, draft stubbing |
 | `test_app.py` | The Streamlit app renders a plan and handles refinement; no-key hint |
 | `test_features.py` | Share links (round trip, rejects garbage and oversized data), `safe_url` blocks `javascript:`, packing list, model fallback, eval harness |
 | `test_mcp.py` | Demo tokens accepted/rejected, per-client rate limit, MCP tools over an in-process client |

@@ -1,10 +1,12 @@
 """Runtime settings. Read from Streamlit secrets, then environment variables, then a local .env file.
 
 Any OpenAI-compatible provider works: set LLM_BASE_URL / LLM_API_KEY / LLM_MODEL.
+  DeepSeek:        https://api.deepseek.com  (DEEPSEEK_API_KEY; primary whenever a key is set)
   Groq (default):  https://api.groq.com/openai/v1
   OpenRouter:      https://openrouter.ai/api/v1
 
 Fallback chain (all optional), tried in this order when a call is rate-limited or fails:
+  0. DeepSeek (DEEPSEEK_API_KEY, models in DEEPSEEK_MODELS); LLM_PRIMARY=groq moves it to just after step 2,
   1. each primary key (LLM_API_KEY, LLM_API_KEY_2, LLM_API_KEY_3 …) on LLM_MODEL,
   2. the same keys on each LLM_FALLBACK_MODELS model,
   3. OpenRouter (OPENROUTER_API_KEY, models in OPENROUTER_MODELS),
@@ -21,6 +23,10 @@ DEFAULT_MODEL = "openai/gpt-oss-120b"
 # Tried in order when the main model is rate-limited (free tiers limit tokens per model) or retired.
 DEFAULT_FALLBACKS = "openai/gpt-oss-20b,qwen/qwen3.8-27b"
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
+DEEPSEEK_URL = "https://api.deepseek.com"
+# "deepseek-flash" is DeepSeek V4.1 Flash (served by DeepSeek-V4.1-Flash-1214 as of Dec 2026; DeepSeek moves the alias
+# to newer Flash releases). Tool calling supported. Override with DEEPSEEK_MODELS, e.g. "deepseek-flash,deepseek-v4-pro".
+DEFAULT_DEEPSEEK_MODELS = "deepseek-flash"
 # free OpenRouter models that support tool calling (Dec 2026); override with OPENROUTER_MODELS
 DEFAULT_OPENROUTER_MODELS = "nvidia/nemotron-3-ultra-550b-a55b:free,meta/muse-ember-1.1:free,nvidia/nemotron-3.5-super-vl:free,z-ai/glm-5.3:free"
 KEY_NAMES = ("LLM_API_KEY", "GROQ_API_KEY", "GROK_API_KEY")  # GROK_: common typo for Groq
@@ -70,6 +76,7 @@ def _get(name: str, default: str | None = None) -> str | None:
 PROVIDERS = {
     "Groq": ("https://api.groq.com/openai/v1", DEFAULT_MODEL),
     "OpenRouter": ("https://openrouter.ai/api/v1", "openai/gpt-oss-120b"),
+    "DeepSeek": (DEEPSEEK_URL, "deepseek-flash"),
     "OpenAI": ("https://api.openai.com/v1", "gpt-4.1-mini"),
 }
 
@@ -79,7 +86,7 @@ def _split(v: str | None) -> tuple[str, ...]:
 
 
 def _provider_name(url: str) -> str:
-    for needle, name in (("groq", "Groq"), ("openrouter", "OpenRouter"), ("openai.com", "OpenAI"), ("cerebras", "Cerebras"),
+    for needle, name in (("groq", "Groq"), ("openrouter", "OpenRouter"), ("deepseek", "DeepSeek"), ("openai.com", "OpenAI"), ("cerebras", "Cerebras"),
                          ("googleapis", "Gemini"), ("together", "Together"), ("mistral", "Mistral")):
         if needle in url:
             return name
@@ -168,6 +175,21 @@ def _extra_providers(primary_url: str) -> tuple:
     return tuple(out)
 
 
+def _with_deepseek(base: Settings) -> Settings:
+    """DeepSeek (paid, no free-tier rate limits) is the primary provider whenever a key is set: everything else configured
+    becomes its fallback chain. LLM_PRIMARY=groq keeps the main provider first and DeepSeek right after it."""
+    ds_keys = tuple(_keys(("DEEPSEEK_API_KEY",), "DEEPSEEK_API_KEYS"))
+    ds_models = _split(_get("DEEPSEEK_MODELS", DEFAULT_DEEPSEEK_MODELS)) or _split(DEFAULT_DEEPSEEK_MODELS)
+    if not ds_keys or "deepseek" in base.base_url:
+        return base
+    ds = (DEEPSEEK_URL, ds_keys, ds_models)
+    if base.api_key and (_get("LLM_PRIMARY") or "deepseek").strip().lower() != "deepseek":
+        return replace(base, extra_providers=(ds, *base.extra_providers))
+    demoted = ((base.base_url, tuple(base.keys), tuple(base.models)),) if base.api_key else ()
+    return replace(base, api_key=ds_keys[0], extra_keys=ds_keys[1:], base_url=DEEPSEEK_URL, model=ds_models[0],
+                   fallback_models=ds_models[1:], extra_providers=(*demoted, *base.extra_providers))
+
+
 def load_settings(override: dict | None = None) -> Settings:
     """Server config, optionally overridden by a visitor's own key (bring-your-own-key)."""
     base_url = _get("LLM_BASE_URL", DEFAULT_BASE_URL) or DEFAULT_BASE_URL
@@ -188,6 +210,7 @@ def load_settings(override: dict | None = None) -> Settings:
         url, pkeys, models = base.extra_providers[0]
         base = replace(base, api_key=pkeys[0], extra_keys=pkeys[1:], base_url=url, model=models[0], fallback_models=models[1:],
                        extra_providers=base.extra_providers[1:])
+    base = _with_deepseek(base)
     if override and override.get("api_key"):
         url = override.get("base_url") or base.base_url
         return Settings(

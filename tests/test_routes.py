@@ -114,3 +114,42 @@ def test_rate_limited_route_is_skipped_by_the_next_run(offline, monkeypatch):
     _run(monkeypatch, offline, s, lambda st: _err(openai.RateLimitError, 429) if st.model == "big" else None)
     out, seen, _ = _run(monkeypatch, offline, s, lambda st: None)
     assert seen[0][1] == "small"  # still cooling down from the previous run
+
+
+def test_deepseek_is_primary_with_groq_and_openrouter_behind_it(monkeypatch):
+    env = {"DEEPSEEK_API_KEY": "sk-ds", "LLM_API_KEY": "gsk_a", "OPENROUTER_API_KEY": "sk-or-x"}
+    monkeypatch.setattr(config, "_get", lambda n, d=None: env.get(n, d))
+    s = config.load_settings()
+    providers = [r.provider for r in s.routes]
+    assert s.routes[0].model == "deepseek-flash" and s.routes[0].base_url == config.DEEPSEEK_URL
+    assert providers[0] == "DeepSeek" and providers.index("Groq") < providers.index("OpenRouter")
+    assert [r.model for r in s.routes if r.provider == "Groq"] == [config.DEFAULT_MODEL, *config._split(config.DEFAULT_FALLBACKS)]
+    env["LLM_PRIMARY"] = "groq"
+    providers = [r.provider for r in config.load_settings().routes]
+    assert providers[0] == "Groq" and providers.index("DeepSeek") < providers.index("OpenRouter")
+    only_ds = {"DEEPSEEK_API_KEY": "sk-ds"}
+    monkeypatch.setattr(config, "_get", lambda n, d=None: only_ds.get(n, d))
+    assert [r.provider for r in config.load_settings().routes] == ["DeepSeek"]
+
+
+def test_deepseek_requests_turn_thinking_off():
+    sent = {}
+
+    class Fake:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**kw):
+                    sent.update(kw)
+
+    loop._call_model(Fake, Settings("k", config.DEEPSEEK_URL, "deepseek-flash"), [{"role": "user", "content": "hi"}], [])
+    assert sent["extra_body"] == {"thinking": {"type": "disabled"}}
+    loop._call_model(Fake, Settings("k", GROQ, "m"), [{"role": "user", "content": "hi"}], [])
+    assert sent["extra_body"] is None
+
+
+def test_out_of_credit_key_moves_to_the_next_provider(offline, monkeypatch):
+    s = Settings("ds", config.DEEPSEEK_URL, "deepseek-flash", extra_providers=((GROQ, ("gsk",), ("big",)),))
+    out, seen, events = _run(monkeypatch, offline, s, lambda st: _err(openai.APIStatusError, 402) if st.api_key == "ds" else None)
+    assert out["type"] == "plan" and seen[0] == ("ds", "deepseek-flash") and {k for k, _ in seen[1:]} == {"gsk"}
+    assert any(e["type"] == "recovered" and "out of credit" in e["text"] for e in events)
