@@ -16,3 +16,20 @@ services:
         value: openai/gpt-oss-120b
       - key: TAVILY_API_KEY
         sync: false
+  - type: web
+    name: saturday-planner-mcp
+    runtime: docker
+    dockerfilePath: ./Dockerfile.mcp
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_MODEL
+        value: openai/gpt-oss-120b
+      - key: TAVILY_API_KEY
+        sync: false

@@ -44,7 +44,7 @@ The trade-off: features like memory stores, built-in tracing and many integratio
 | Layer | File | Responsibility |
 |---|---|---|
 | UI | `app.py`, `ui/*.py` | Form and free-text input, live trace, plan rendering, map, exports, share links, help, theme, rate limits, cache |
-| MCP | `mcp_server.py` | Exposes the same agent to Claude Desktop/Code (stdio, or HTTP with demo bearer auth) |
+| MCP | `mcp_server.py`, `Dockerfile.mcp` | Exposes the same agent to Claude Desktop/Code: 3 tools, a prompt and 2 resources, over stdio or HTTP (local or hosted) with demo bearer auth |
 | Agent loop | `agent/loop.py` | Model ↔ tools loop, parallel tool calls, trace events, fallback routing |
 | Prompt | `agent/prompt.py` | The step-by-step workflow and hard rules for the model |
 | Tools | `agent/tools.py` | 9 tools: schemas the model sees, plus Python implementations |
@@ -53,7 +53,7 @@ The trade-off: features like memory stores, built-in tracing and many integratio
 | Geo / HTTP | `agent/geo.py` | Geocoding, weather, Overpass/Nominatim clients, 1-hour cache, Nominatim throttling |
 | Integrations | `agent/integrations.py` | OSRM routes, Wikipedia/Wikidata, air quality, Tavily, Google Maps links |
 | Config | `agent/config.py` | Reads keys from Streamlit secrets, env vars or `.env`; builds the ordered list of LLM routes |
-| Tests | `tests/` | 56 offline tests: scripted fake LLM, stubbed network |
+| Tests | `tests/` | 59 offline tests: scripted fake LLM, stubbed network |
 | Evals | `evals/run_evals.py` | 7 live scenarios against the real model, with property checks |
 
 ## 4. One request, step by step
@@ -307,23 +307,31 @@ flowchart TD
 
 | MCP tool | Backed by |
 |---|---|
-| `plan_saturday` | The full `run_agent` loop (run in a worker thread so the async server isn't blocked) |
+| `plan_saturday` | The full `run_agent` loop (run in a worker thread so the async server isn't blocked). Each step is sent as an MCP **progress** message, so clients can show the trace live |
 | `saturday_weather` | `parse_preferences` + `get_weather` |
 | `find_places` | `parse_preferences` + `get_activity_options` + `get_food_options` |
 
+Besides tools, it offers:
+- **a prompt**, `plan_my_saturday` (city, who, vibe, budget, time): a ready-made request that asks for anything missing, calls `plan_saturday`, and presents the itinerary;
+- **two resources**: `planner://last-plan` (the last plan made for this client, kept in memory) and `planner://about` (data sources and limits).
+
+Errors meant for the user (rate limit, busy, unknown city) are re-raised as the SDK's `ToolError` (`_plain_errors`), because the SDK hides the text of any other exception.
+
 **Transports:**
 - **stdio:** the client launches the script locally, so no auth is needed.
-- **Streamable HTTP:** `http://127.0.0.1:8765/mcp` with **demo bearer-token auth**:
-  - static tokens from `MCP_DEMO_TOKENS`, compared in constant time;
-  - 401 without a valid token;
-  - 10 plans per client per hour;
-  - listens on localhost only.
+- **Streamable HTTP**, local (`--http`) or hosted (`--http --public-url URL`, or `RENDER_EXTERNAL_URL` on Render), with **demo bearer-token auth**:
+  - static tokens from `MCP_DEMO_TOKENS`, compared in constant time; 401 without a valid token;
+  - per client: 10 plans and 60 lookups an hour; in total: 60 plans an hour (caps the LLM bill); 3 plans at once (`MCP_*` env vars change these);
+  - local mode listens on 127.0.0.1; hosted mode listens on 0.0.0.0 but only accepts requests whose `Host` is the public host (DNS-rebinding check, 421 otherwise);
+  - **stateless** HTTP: no server-side session, so a free instance that sleeps or restarts doesn't break connected clients;
+  - open routes: `/health` (for the host's health check) and `/` (how to connect).
+- **Hosting:** `Dockerfile.mcp` (the agent plus the MCP SDK, no Streamlit) and a second service in `render.yaml`.
 
 This is a demo, not production security. Production would use OAuth (short-lived, scoped, revocable tokens tied to a user).
 
 ## 13. Testing and evaluation
 
-### Offline regression tests (`tests/`, 56 tests, about 1.5s)
+### Offline regression tests (`tests/`, 59 tests, about 2s)
 
 A **regression test** re-checks behaviour that already works, so a later change can't silently break it. These tests run with **no network and no real LLM**:
 
@@ -338,7 +346,7 @@ A **regression test** re-checks behaviour that already works, so a later change 
 | `test_routes.py` | Fallback routing: DeepSeek primary then Groq then OpenRouter (and `LLM_PRIMARY=groq`), DeepSeek thinking turned off, out-of-credit 402 → next provider, bad key → next key, retired model skipped, rate limit → OpenRouter, everything limited → friendly error, 413, malformed tool calls, cooldown carried to the next run, null optional args, draft stubbing |
 | `test_app.py` | The Streamlit app renders a plan and handles refinement; no-key hint |
 | `test_features.py` | Share links (round trip, rejects garbage and oversized data), `safe_url` blocks `javascript:`, packing list, model fallback, eval harness |
-| `test_mcp.py` | Demo tokens accepted/rejected, per-client rate limit, MCP tools over an in-process client |
+| `test_mcp.py` | Demo tokens accepted/rejected, per-client and total rate limits, busy limit, hosted HTTP app (health, 401, Host check), tools, prompt and resources over an in-process client |
 | `test_weather.py` | Rate-limited Open-Meteo retried then MET Norway used (6-hour blocks spread to hours, showers → rain estimate), source shown in the trace, both down → both errors reported, no retry on other 4xx, computed sunrise/sunset match published times |
 | `test_recovery.py` | Malformed tool calls repaired from 5 broken formats, unknown tools never run, retry hint not stored, rejected draft shown as a revision, prose replies handed to another model, lenient args and names |
 

@@ -59,7 +59,7 @@ flowchart LR
 - ☀️ / 🌙 **Light and dark themes** with a one-click toggle in the sidebar. Your current plan survives the switch, and the map basemap follows the theme.
 
 **Also an MCP server**
-- 🔌 Plan a Saturday straight from Claude Desktop / Claude Code via `mcp_server.py` (stdio, or HTTP with demo bearer-token auth). See [below](#use-it-from-claude-mcp-server).
+- 🔌 Plan a Saturday straight from Claude Desktop / Claude Code via `mcp_server.py`: 3 tools, a prompt and 2 resources, run locally or hosted over HTTP with demo bearer-token auth. See [below](#use-it-from-claude-mcp-server).
 
 **Made for a public demo**
 - 🎲 *Surprise me* button.
@@ -131,7 +131,7 @@ Results go to `evals/results.md`. Use `--model` to compare models, `--repeat 3` 
 make setup        # venv + deps
 make secrets      # creates .streamlit/secrets.toml; paste your Groq key (free: console.groq.com/keys). A .env file works too (see .env.example)
 make run          # http://localhost:8501
-make test         # 56 offline tests (no network, no LLM)
+make test         # 59 offline tests (no network, no LLM)
 make eval         # live evals against the real model (needs a key)
 ```
 
@@ -141,7 +141,7 @@ make eval         # live evals against the real model (needs a key)
 1. Push to GitHub. 2. share.streamlit.io → *Create app* → repo, branch `main`, file `app.py`.
 3. *Advanced settings → Secrets*: paste `LLM_API_KEY = "gsk_…"` (and optionally `TAVILY_API_KEY`).
 
-**Render (free, one click)**: *New → Blueprint* → pick the repo. `render.yaml` builds the Dockerfile and asks for the keys.
+**Render (free, one click)**: *New → Blueprint* → pick the repo. `render.yaml` builds the Dockerfile and asks for the keys. It also describes the optional MCP service (see below).
 
 **Hugging Face Spaces**: create a Space with the *Docker* SDK, push this repo, add `LLM_API_KEY` as a secret, and set `app_port: 8501` in the Space's README header.
 
@@ -158,10 +158,20 @@ The container honours `$PORT`.
 
 | MCP tool | What it does |
 |---|---|
-| `plan_saturday` | Full plan (stops, why each fits, costs, travel, trade-offs, Plan B) plus a short trace; or one clarifying question to answer via `notes` |
+| `plan_saturday` | Full plan (stops, why each fits, costs, travel, trade-offs, Plan B) plus a short trace, with live progress; or one clarifying question to answer via `notes` |
 | `saturday_weather` | Saturday weather and air quality for a city |
 | `find_places` | Real OpenStreetMap activities and veg-aware food spots for a city |
 
+Also a prompt, `plan_my_saturday` (fills in a planning request for you), and two resources: `planner://last-plan` (your last plan) and `planner://about` (data sources and limits).
+
+**Hosted (no install).** Add the hosted endpoint to Claude Code:
+```bash
+claude mcp add --transport http saturday-planner https://<mcp-service>.onrender.com/mcp \
+  --header "Authorization: Bearer demo-saturday-token"
+```
+Then ask Claude: *"Plan my Saturday in Pune, ₹1500 each for two, 3–9pm, books and coffee."* The free instance sleeps when idle: open the URL in a browser first to wake it (up to a minute).
+
+**Local:**
 ```bash
 pip install -r requirements-mcp.txt
 python mcp_server.py                 # stdio, for a local client
@@ -175,7 +185,9 @@ python mcp_server.py --http          # http://127.0.0.1:8765/mcp with demo beare
 {"mcpServers": {"saturday-planner": {"command": "/path/to/.venv/bin/python", "args": ["/path/to/mcp_server.py"]}}}
 ```
 
-**Demo auth (HTTP mode).** Requests need `Authorization: Bearer <token>`; anything else gets `401`. Tokens come from `MCP_DEMO_TOKENS` (`token:client,token2:client2`, default `demo-saturday-token:demo`), each client is limited to 10 plans an hour, and the server binds to localhost. This shows the shape of an authenticated MCP endpoint; for production, swap `DemoTokenVerifier` for a real OAuth/JWT verifier.
+**Hosting it yourself.** `Dockerfile.mcp` runs `python mcp_server.py --http` on `$PORT`. On Render: New → Web Service → this repo → Dockerfile path `./Dockerfile.mcp`, health check path `/health`, and the same keys as the web app (`DEEPSEEK_API_KEY` and/or `LLM_API_KEY`). Render's `RENDER_EXTERNAL_URL` becomes the public URL; elsewhere set `MCP_PUBLIC_URL`. `render.yaml` describes both services.
+
+**Demo auth (HTTP mode).** Requests need `Authorization: Bearer <token>`; anything else gets `401`. Tokens come from `MCP_DEMO_TOKENS` (`token:client,token2:client2`, default `demo-saturday-token:demo`). Limits: 10 plans and 60 lookups an hour per client, 60 plans an hour in total, 3 at once (`MCP_PLANS_PER_HOUR`, `MCP_LOOKUPS_PER_HOUR`, `MCP_GLOBAL_PLANS_PER_HOUR`, `MCP_MAX_CONCURRENT_PLANS`). Hosted mode only answers requests addressed to its public host name. This shows the shape of an authenticated MCP endpoint; for production, swap `DemoTokenVerifier` for a real OAuth/JWT verifier.
 
 ## Configuration
 
@@ -211,7 +223,8 @@ agent/checklist.py  "What to carry" rules
 ui/share_link.py    Plan ⇄ compressed URL token (size-capped, validated)
 evals/run_evals.py  Live scenario evals with property checks
 agent/geo.py        Geocoding, weather, HTTP clients with caching + rate limiting
-mcp_server.py       MCP server (stdio / HTTP with demo bearer auth) over the same agent
+mcp_server.py       MCP server (stdio / HTTP, local or hosted, demo bearer auth) over the same agent
+Dockerfile.mcp      Container for the hosted MCP server (second Render service)
 tests/              Offline pytest suite (scripted fake LLM + network stubs)
 ```
 
