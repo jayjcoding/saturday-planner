@@ -114,6 +114,9 @@ def timeline(plan: dict):
             if p.get("source") == "fallback":
                 meta.append(("📚 curated", ""))
         meta.append((f"~₹{it.get('est_cost_inr', 0)}", ""))
+        if plan.get("members") and it.get("for_members"):
+            who = it["for_members"] if isinstance(it["for_members"], list) else [it["for_members"]]
+            meta.append(("👥 for " + ", ".join(str(w) for w in who[:6]), "good"))
         wiki = (p or {}).get("wiki")
         wiki_html = ""
         if wiki:
@@ -126,7 +129,7 @@ def timeline(plan: dict):
             f'<div class="title">{title}</div>'
             f"{chips(meta)}"
             + (f'<div class="desc">{e(it["description"])}</div>' if it.get("description") else "")
-            + f'<div class="why">💡 <b>Why it fits you:</b> {e(it.get("why_it_fits", ""))}</div>'
+            + f'<div class="why">💡 <b>{"Why it fits the group" if plan.get("members") else "Why it fits you"}:</b> {e(it.get("why_it_fits", ""))}</div>'
             f"{wiki_html}</div>"
         )
     html.append("</div>")
@@ -230,10 +233,34 @@ def share(plan: dict, key: str = "share"):
     st.code(exports.to_share_text(plan), language=None)
 
 
+def group_panel(plan: dict):
+    members = plan.get("members") or []
+    if not members:
+        return
+    counts = {m["name"]: 0 for m in members}
+    for it in plan["items"]:
+        who = it.get("for_members") or []
+        tags = {str(w).casefold() for w in (who if isinstance(who, list) else [who])}
+        everyone = bool(tags & {"everyone", "all", "group", "the group", "all of us"})
+        for k in counts:  # once per stop, even if tagged by name and as "everyone"
+            if everyone or k.casefold() in tags:
+                counts[k] += 1
+    with st.expander(f"👥 The group ({len(members)}): how everyone's preferences were combined"):
+        rows = "".join(
+            f"<tr><td><b>{e(m['name'])}</b></td><td>₹{e(m['budget'])}</td><td>{e(m['start'])}–{e(m['end'])}</td>"
+            f"<td>{e(', '.join(m['interests']) or '—')}</td><td>{e(', '.join(m['constraints']) or '—')}</td>"
+            f"<td>{e(m['energy'])}</td><td>{counts.get(m['name'], 0)}</td></tr>" for m in members)
+        st.markdown('<table class="grp"><tr><th>Who</th><th>Budget</th><th>Free</th><th>Likes</th><th>Needs</th>'
+                    f'<th>Energy</th><th>Stops for them</th></tr>{rows}</table>', unsafe_allow_html=True)
+        for n in plan.get("group_notes") or []:
+            st.text(f"• {n}")
+
+
 def render(plan: dict, key: str = "plan"):
     header(plan)
     weather_strip(plan)
     metrics(plan)
+    group_panel(plan)
     tab_it, tab_map, tab_share = st.tabs(["🗓️ Itinerary", "🗺️ Map", "📤 Share & export"])
     with tab_it:
         timeline(plan)
