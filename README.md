@@ -204,6 +204,7 @@ python mcp_server.py --http          # http://127.0.0.1:8765/mcp with demo beare
 | `OPENROUTER_API_KEY` / `OPENROUTER_MODELS` | OpenRouter fallback, free `:free` tool-calling models by default |
 | `FALLBACK_BASE_URL` / `FALLBACK_API_KEY` / `FALLBACK_MODEL` | any other OpenAI-compatible provider as the last resort |
 | `TAVILY_API_KEY` | — (optional, enables live events) |
+| `MCP_SERVERS` | — (prototype, optional) other MCP servers whose tools the agent can use, as JSON, e.g. `[{"name":"fetch","command":"uvx","args":["mcp-server-fetch"]}]` lets it open event pages and check the date. Also `{"name":…,"url":…,"headers":{…}}` for HTTP servers. Max 3 calls a plan; private/local URLs are refused |
 
 To use OpenRouter instead, set `LLM_BASE_URL=https://openrouter.ai/api/v1` and pick any tool-calling model.
 

@@ -17,7 +17,7 @@ import openai
 
 from .config import Settings
 from .prompt import SYSTEM_PROMPT
-from .tools import REGISTRY, TERMINAL_TOOLS, PlanRejected, ToolContext, ToolError, tool_schemas
+from .tools import REGISTRY, TERMINAL_TOOLS, PlanRejected, ToolContext, ToolError, external_tools_prompt, tool_schemas
 
 MAX_TURNS = 12
 MAX_RATE_WAIT = 60  # Groq free-tier per-minute limits reset within a minute
@@ -33,12 +33,9 @@ Emit = Callable[[Event], None]
 
 
 def new_conversation(ctx: ToolContext) -> list[dict]:
-    return [
-        {
-            "role": "system",
-            "content": SYSTEM_PROMPT.format(today=date.today().strftime("%A %d %b %Y"), saturday=ctx.saturday.strftime("%A %d %b %Y")),
-        }
-    ]
+    saturday = ctx.saturday.strftime("%A %d %b %Y")
+    content = SYSTEM_PROMPT.format(today=date.today().strftime("%A %d %b %Y"), saturday=saturday)
+    return [{"role": "system", "content": content + external_tools_prompt(saturday)}]
 
 
 def _client(settings: Settings) -> openai.OpenAI:

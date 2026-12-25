@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from agent import geo, integrations, places  # noqa: E402
+from agent import geo, integrations, places, tools  # noqa: E402
 
 BENGALURU = {"name": "Bengaluru", "admin": "Karnataka", "country": "India", "country_code": "IN",
              "lat": 12.9716, "lon": 77.5946, "population": 8_000_000, "timezone": "Asia/Kolkata"}
@@ -38,6 +38,7 @@ def offline(monkeypatch):
     monkeypatch.setattr(integrations, "osrm_route", lambda pts: None)
     monkeypatch.setattr(integrations, "wikipedia_many", lambda stops: {})
     monkeypatch.setattr(integrations, "air_quality", lambda lat, lon, day: None)
+    monkeypatch.setattr(tools, "_bridge", lambda: None)  # never start MCP_SERVERS from a test
 
 
 def tool_call(i, name, args):
