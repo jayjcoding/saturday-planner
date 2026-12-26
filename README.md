@@ -228,6 +228,7 @@ ui/share_link.py    Plan ⇄ compressed URL token (size-capped, validated)
 evals/run_evals.py  Live scenario evals with property checks
 agent/geo.py        Geocoding, weather, HTTP clients with caching + rate limiting
 agent/group.py      Group planning: merge everyone's preferences, fairness check
+agent/mcp_client.py Uses tools from other MCP servers (optional, MCP_SERVERS)
 mcp_server.py       MCP server (stdio / HTTP, local or hosted, demo bearer auth) over the same agent
 Dockerfile.mcp      Container for the hosted MCP server (second Render service)
 tests/              Offline pytest suite (scripted fake LLM + network stubs)
