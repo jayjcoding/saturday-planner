@@ -58,7 +58,7 @@ flowchart LR
 - ❓ **Help** dialog in the app: how to use it, how to run it yourself (local, Docker, Streamlit Cloud), getting a free key, troubleshooting.
 - ☀️ / 🌙 **Light and dark themes** with a one-click toggle in the sidebar. Your current plan survives the switch, and the map basemap follows the theme.
 
-**Group planning (prototype)**
+**Group planning**
 - 👥 A Group tab: one row per person (budget, free hours, diet, interests, energy). The planner combines them without the LLM (lowest budget, the hours everyone is free, everyone's diet, the most tired person's pace; shows how before you plan) and the checker rejects any plan that leaves someone without a stop matching their interests. Each stop shows who it's for. Logic in `agent/group.py`.
 
 **Also an MCP server**
@@ -134,7 +134,7 @@ Results go to `evals/results.md`. Use `--model` to compare models, `--repeat 3` 
 make setup        # venv + deps
 make secrets      # creates .streamlit/secrets.toml; paste your Groq key (free: console.groq.com/keys). A .env file works too (see .env.example)
 make run          # http://localhost:8501
-make test         # 66 offline tests (no network, no LLM)
+make test         # 77 offline tests (no network, no LLM)
 make eval         # live evals against the real model (needs a key)
 ```
 
@@ -207,6 +207,7 @@ python mcp_server.py --http          # http://127.0.0.1:8765/mcp with demo beare
 | `OPENROUTER_API_KEY` / `OPENROUTER_MODELS` | OpenRouter fallback, free `:free` tool-calling models by default |
 | `FALLBACK_BASE_URL` / `FALLBACK_API_KEY` / `FALLBACK_MODEL` | any other OpenAI-compatible provider as the last resort |
 | `TAVILY_API_KEY` | — (optional, enables live events) |
+| `MCP_SERVERS` | — (prototype, optional) other MCP servers whose tools the agent can use, as JSON, e.g. `[{"name":"fetch","command":"uvx","args":["mcp-server-fetch"]}]` lets it open event pages and check the date. Also `{"name":…,"url":…,"headers":{…}}` for HTTP servers. Max 3 calls a plan; private/local URLs are refused |
 
 To use OpenRouter instead, set `LLM_BASE_URL=https://openrouter.ai/api/v1` and pick any tool-calling model.
 

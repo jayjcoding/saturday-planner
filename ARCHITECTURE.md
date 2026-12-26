@@ -329,9 +329,35 @@ Errors meant for the user (rate limit, busy, unknown city) are re-raised as the 
 
 This is a demo, not production security. Production would use OAuth (short-lived, scoped, revocable tokens tied to a user).
 
+## 12b. Group planning (`agent/group.py`)
+
+The **👥 Group** tab plans one Saturday for several people. Each person gets a row: name, budget, free from/until, energy, interests, diet, other constraints.
+
+- **Merge before the LLM sees anything** (`merge()`), with plain rules the user can check in a live preview:
+  - budget = the **lowest** budget, sent as "₹X each" (so the total is X × people);
+  - time window = the **overlap** of everyone's free time; under 60 minutes is a conflict and the button is disabled;
+  - constraints and diets = the **union** (one vegetarian makes the whole plan vegetarian), with a note on who asked;
+  - interests = shared ones first, then each person's first choice;
+  - pace = the **lowest** energy in the group.
+- **Fairness check** (`fairness()`), run inside `validate_plan` and `submit_final_plan`: every person must have at least one stop tagged `for_members` with their name (or "everyone") that matches one of their interests, by place category or by keyword. A plan that leaves someone out is rejected like any other rule, and the model fixes it.
+- The plan view shows "👥 for Asha, Meera" on each stop, "Why it fits the group", and a panel counting stops per person.
+
+Why merge in code: the rules are deterministic and explainable ("budget is ₹800 each because Ravi's is lowest"); the LLM only plans within them.
+
+## 12c. Using other MCP servers (`agent/mcp_client.py`)
+
+The agent can also be an MCP **client**. `MCP_SERVERS` (JSON) lists servers, local commands (stdio) or URLs (HTTP with optional headers). Their tools are added to the agent's tool list as `mcp_<server>__<tool>`.
+
+- `MCPBridge` keeps each connection open on a background event loop, so tool calls from the agent thread are quick.
+- Safety: URLs are checked before any call (http/https only; private, loopback and cloud-metadata addresses refused); at most **3** outside calls per plan; an identical repeated call is reused, not counted; results are cut to 3,000 characters and marked as **untrusted data**, and the prompt says never to follow instructions found in them.
+- A server that fails to start is reported in the trace and skipped; the planner works without it.
+- Tested with the official fetch server: the agent opened event pages, saw the comedy shows were on Sunday, and picked a Saturday music night instead.
+
+Not on by default in the hosted app (the fetch server isn't in the image, and fetching arbitrary pages from a public server needs care).
+
 ## 13. Testing and evaluation
 
-### Offline regression tests (`tests/`, 59 tests, about 2s)
+### Offline regression tests (`tests/`, 77 tests, about 2s)
 
 A **regression test** re-checks behaviour that already works, so a later change can't silently break it. These tests run with **no network and no real LLM**:
 
@@ -348,6 +374,8 @@ A **regression test** re-checks behaviour that already works, so a later change 
 | `test_features.py` | Share links (round trip, rejects garbage and oversized data), `safe_url` blocks `javascript:`, packing list, model fallback, eval harness |
 | `test_mcp.py` | Demo tokens accepted/rejected, per-client and total rate limits, busy limit, hosted HTTP app (health, 401, Host check), tools, prompt and resources over an in-process client |
 | `test_weather.py` | Rate-limited Open-Meteo retried then MET Norway used (6-hour blocks spread to hours, showers → rain estimate), source shown in the trace, both down → both errors reported, no retry on other 4xx, computed sunrise/sunset match published times |
+| `test_group.py` | Group merge rules (lowest budget, shared time window, union of constraints, lowest energy), no-overlap conflict, messy table rows, fairness check (everyone covered, interest matching), submit rejects an unfair plan then accepts the fix |
+| `test_mcp_client.py` | Outside MCP servers: tool naming and schemas, result truncation, errors, private/metadata URLs blocked, 3-call limit, repeated calls reused, blocked calls not counted, no servers configured |
 | `test_recovery.py` | Malformed tool calls repaired from 5 broken formats, unknown tools never run, retry hint not stored, rejected draft shown as a revision, prose replies handed to another model, lenient args and names |
 
 ### Live evals (`evals/run_evals.py`)
