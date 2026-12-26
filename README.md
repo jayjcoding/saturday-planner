@@ -58,6 +58,9 @@ flowchart LR
 - ❓ **Help** dialog in the app: how to use it, how to run it yourself (local, Docker, Streamlit Cloud), getting a free key, troubleshooting.
 - ☀️ / 🌙 **Light and dark themes** with a one-click toggle in the sidebar. Your current plan survives the switch, and the map basemap follows the theme.
 
+**Group planning (prototype)**
+- 👥 A Group tab: one row per person (budget, free hours, diet, interests, energy). The planner combines them without the LLM (lowest budget, the hours everyone is free, everyone's diet, the most tired person's pace; shows how before you plan) and the checker rejects any plan that leaves someone without a stop matching their interests. Each stop shows who it's for. Logic in `agent/group.py`.
+
 **Also an MCP server**
 - 🔌 Plan a Saturday straight from Claude Desktop / Claude Code via `mcp_server.py`: 3 tools, a prompt and 2 resources, run locally or hosted over HTTP with demo bearer-token auth. See [below](#use-it-from-claude-mcp-server).
 
@@ -131,7 +134,7 @@ Results go to `evals/results.md`. Use `--model` to compare models, `--repeat 3` 
 make setup        # venv + deps
 make secrets      # creates .streamlit/secrets.toml; paste your Groq key (free: console.groq.com/keys). A .env file works too (see .env.example)
 make run          # http://localhost:8501
-make test         # 59 offline tests (no network, no LLM)
+make test         # 66 offline tests (no network, no LLM)
 make eval         # live evals against the real model (needs a key)
 ```
 
@@ -223,6 +226,7 @@ agent/checklist.py  "What to carry" rules
 ui/share_link.py    Plan ⇄ compressed URL token (size-capped, validated)
 evals/run_evals.py  Live scenario evals with property checks
 agent/geo.py        Geocoding, weather, HTTP clients with caching + rate limiting
+agent/group.py      Group planning: merge everyone's preferences, fairness check
 mcp_server.py       MCP server (stdio / HTTP, local or hosted, demo bearer auth) over the same agent
 Dockerfile.mcp      Container for the hosted MCP server (second Render service)
 tests/              Offline pytest suite (scripted fake LLM + network stubs)

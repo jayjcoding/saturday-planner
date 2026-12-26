@@ -37,6 +37,8 @@ CSS = """
 .leg { margin: -.4rem 0 .5rem -.2rem; font-size: .82rem; color: var(--muted); }
 .panel { border: 1px solid rgba(128,128,128,.25); border-radius: 14px; padding: .8rem 1rem; height: 100%; }
 .panel h4 { margin: 0 0 .4rem; }
+.grp { width: 100%; border-collapse: collapse; font-size: .9rem; margin-bottom: .5rem; }
+.grp th, .grp td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid rgba(128,128,128,.2); }
 .trace-line { font-size: .86rem; margin: .12rem 0; }
 .bars { margin: .2rem 0 .8rem; }
 .bar-row { display: grid; grid-template-columns: minmax(0, 1.3fr) 2fr auto; gap: .5rem; align-items: center; margin: .3rem 0; font-size: .85rem; }

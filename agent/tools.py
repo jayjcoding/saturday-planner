@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
-from . import geo, integrations, places, planning
+from . import geo, group as grouping, integrations, places, planning
 
 MAX_CLARIFICATIONS = 2
 MAX_VALIDATIONS = 3  # after this many validate_plan calls, the tool tells the model to submit
@@ -33,6 +33,8 @@ class ToolContext:
     clarifications: int = 0
     rejected_submissions: int = 0
     validations: int = 0
+    members: list = field(default_factory=list)       # group plans: one dict per person (agent/group.py)
+    group_notes: list = field(default_factory=list)   # how their preferences were merged
 
 
 class ToolError(Exception):
@@ -50,6 +52,8 @@ _ITEM_PROPS = {
     "title": {"type": "string"},
     "start": {"type": "string", "description": "HH:MM 24h"},
     "end": {"type": "string", "description": "HH:MM 24h"},
+    "for_members": {"type": "array", "items": {"type": "string"},
+                    "description": "group plans only: names of the people this stop is mainly for ('everyone' for shared stops)"},
 }
 
 TOOL_SCHEMAS = [
@@ -601,9 +605,18 @@ def estimate_cost(ctx: ToolContext, args: dict) -> dict:
     return {"result": est, "summary": f"₹{t['total_inr']} total (places ₹{t['places_inr']} + travel ₹{t['travel_inr']}), {t['travel_min']} min travel"}
 
 
+def _check(ctx: ToolContext, items: list[dict]) -> dict:
+    """Every rule in planning.validate, plus the fairness check for group plans."""
+    v = planning.validate(items, ctx.places, ctx.prefs, ctx.weather_hourly, ctx.aqi)
+    if ctx.members:
+        fails, warns = grouping.fairness(items, ctx.members, ctx.places)
+        v = {**v, "ok": v["ok"] and not fails, "fails": v["fails"] + fails, "warnings": v["warnings"] + warns}
+    return v
+
+
 def validate_plan(ctx: ToolContext, args: dict) -> dict:
     _need_prefs(ctx)
-    v = planning.validate(_items(args), ctx.places, ctx.prefs, ctx.weather_hourly, ctx.aqi)
+    v = _check(ctx, _items(args))
     ctx.validations += 1
     if ctx.validations >= MAX_VALIDATIONS:  # models sometimes re-check passing drafts over and over
         v = {**v, "next_step": "Stop validating. " + ("This draft passes: call submit_final_plan with it now (it re-runs every check)."
@@ -650,7 +663,7 @@ def submit_final_plan(ctx: ToolContext, args: dict) -> dict:
     for i in items:
         if not (i.get("why_it_fits") or "").strip():
             raise ToolError(f"Item '{i.get('title')}' is missing why_it_fits.")
-    v = planning.validate(items, ctx.places, ctx.prefs, ctx.weather_hourly, ctx.aqi)
+    v = _check(ctx, items)
     if not v["ok"] and ctx.rejected_submissions < MAX_REVISIONS:
         ctx.rejected_submissions += 1
         raise PlanRejected(f"Plan rejected by validation (revision {ctx.rejected_submissions}/{MAX_REVISIONS}), fix and resubmit: " + " | ".join(v["fails"]))
@@ -672,7 +685,7 @@ def submit_final_plan(ctx: ToolContext, args: dict) -> dict:
     enriched, stop_idx = [], 0
     for it in items:
         p = ctx.places.get(it.get("place_id") or "")
-        row = {k: it.get(k) for k in ("title", "start", "end", "description", "why_it_fits", "link")}
+        row = {k: it.get(k) for k in ("title", "start", "end", "description", "why_it_fits", "link", "for_members")}
         if p:
             row["place"] = {
                 "id": p["id"], "name": p["name"], "area": p.get("area"), "category": p["category"], "lat": p["lat"], "lon": p["lon"],
@@ -722,6 +735,9 @@ def submit_final_plan(ctx: ToolContext, args: dict) -> dict:
         "route_url": integrations.google_maps_route_url(points),
         "sources": sorted({i["place"]["source"] for i in enriched if i["place"]}),
     }
+    if ctx.members:
+        plan["members"] = [{k: m[k] for k in ("name", "budget", "start", "end", "constraints", "interests", "energy")} for m in ctx.members]
+        plan["group_notes"] = list(ctx.group_notes)
     return {"result": plan, "summary": f"plan submitted: {len(items)} items, ₹{totals['total_inr']}" + (" · road route via OSRM" if route else "") + (f" · {len(wiki)} Wikipedia blurbs" if wiki else "")}
 
 

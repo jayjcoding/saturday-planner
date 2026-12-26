@@ -13,6 +13,7 @@ from html import escape
 
 import streamlit as st
 
+from agent import group as grouping
 from agent.config import PROVIDERS, load_settings
 from agent.geo import next_saturday
 from agent.loop import new_conversation, run_agent
@@ -31,6 +32,11 @@ CONSTRAINTS = ["🥦 vegetarian", "🌱 vegan", "🤫 avoid crowded places", "�
 PACE = {"🐢 Relaxed": "relaxed", "⚖️ Balanced": "balanced", "🚀 Packed": "packed"}
 TRANSPORT = {"🛺 Auto/cab": "auto", "🚇 Metro/bus": "public", "🚗 Own vehicle": "own", "🚶 Walk": "walk"}
 GROUP = {"🧍 Solo": "solo", "💑 Couple": "couple", "👯 Friends": "friends", "👨‍👩‍👧 Family": "family"}
+GROUP_EXAMPLE = [  # the Group tab starts with an example the user edits
+    {"name": "Asha", "budget": 1500, "start": time(15, 0), "end": time(21, 0), "diet": "vegetarian", "interests": "books, coffee", "energy": "medium"},
+    {"name": "Ravi", "budget": 800, "start": time(16, 0), "end": time(22, 0), "diet": "none", "interests": "comedy, street food", "energy": "low"},
+    {"name": "Meera", "budget": 2000, "start": time(14, 0), "end": time(20, 0), "diet": "none", "interests": "art, walks, coffee", "energy": "high"},
+]
 SESSION_LIMIT = (15, 3600)   # runs per session per hour
 GLOBAL_LIMIT = (40, 600)     # runs across all visitors per 10 min on the server's key (BYOK users are exempt)
 CACHE_TTL = 30 * 60          # identical requests replay from cache for 30 min
@@ -130,6 +136,9 @@ def cache_put(key: str):
 
 
 def user_message(payload: dict) -> str:
+    if "group" in payload:
+        g = payload["group"]
+        return grouping.request_message(g["members"], g["merged"], g["base"])
     if "structured" in payload:
         return "Plan my Saturday. My preferences (JSON):\n" + json.dumps(payload["structured"], ensure_ascii=False)
     return payload["text"][:MAX_INPUT]
@@ -281,7 +290,7 @@ with st.expander("✏️ Plan a Saturday" if not has_result else "✏️ Plan a 
         col.button(name, on_click=start_run, args=(payload,), width="stretch")
     pcols[-1].button("🎲 Surprise me", on_click=start_surprise, width="stretch", help="A random city, mood and interests")
 
-    tab_form, tab_text = st.tabs(["✨ Quick form", "💬 Describe it"])
+    tab_form, tab_text, tab_group = st.tabs(["✨ Quick form", "💬 Describe it", "👥 Group"])
     with tab_form:
         with st.form("prefs", border=False):
             c1, c2, c3 = st.columns([2, 2, 1.4])
@@ -322,6 +331,39 @@ with st.expander("✏️ Plan a Saturday" if not has_result else "✏️ Plan a 
                            placeholder="I'm in Pune near Koregaon Park, ₹1500, free after 3pm, want somewhere quiet with good coffee and books. Going with my partner, we'll take autos.")
         if st.button("Plan it ✨", type="primary", width="stretch", disabled=not txt.strip()):
             start_run({"text": txt})
+    with tab_group:
+        st.caption("Everyone's preferences in one table. The planner combines them (the lowest budget, the hours "
+                   "everyone is free, everyone's diet, the most tired person's pace) and makes sure each person gets "
+                   "a stop they'll like.")
+        c1, c2, c3 = st.columns([2, 2, 1.4])
+        g_city = c1.text_input("City", "Bangalore", key="g_city")
+        g_area = c2.text_input("Neighbourhood (optional)", key="g_area", placeholder="e.g. Indiranagar, Bandra")
+        g_day = c3.selectbox("Which Saturday", saturdays, key="g_day",
+                             format_func=lambda d: d.strftime("%a %d %b") + (" (this one)" if d == sat else ""))
+        rows = st.data_editor(
+            GROUP_EXAMPLE, key="g_rows", num_rows="dynamic", hide_index=True, width="stretch",
+            column_config={
+                "name": st.column_config.TextColumn("Name", required=True, max_chars=30),
+                "budget": st.column_config.NumberColumn("Budget ₹ (each)", min_value=0, max_value=20000, step=100, default=1500),
+                "start": st.column_config.TimeColumn("Free from", format="HH:mm", step=1800, default=time(14, 0)),
+                "end": st.column_config.TimeColumn("Free until", format="HH:mm", step=1800, default=time(21, 0)),
+                "diet": st.column_config.SelectboxColumn("Diet", options=["none", "vegetarian", "vegan", "jain"], default="none"),
+                "interests": st.column_config.TextColumn("Interests (comma-separated)", max_chars=80),
+                "energy": st.column_config.SelectboxColumn("Energy", options=["low", "medium", "high"], default="medium"),
+            },
+        )
+        g_transport = st.segmented_control("Getting around", list(TRANSPORT), default="🛺 Auto/cab", key="g_transport")
+        raw = rows.to_dict("records") if hasattr(rows, "to_dict") else list(rows)
+        members = grouping.clean_members(raw[:8])
+        merged = grouping.merge(members)
+        if merged["conflict"]:
+            st.warning(merged["conflict"], icon="⏰")
+        else:
+            st.markdown("**How we'll combine everyone:**\n" + "\n".join(f"- {escape(n)}" for n in merged["notes"]))
+        if st.button("Plan for the group ✨", type="primary", width="stretch", disabled=bool(merged["conflict"]), key="g_go"):
+            ss.pick_day = g_day
+            start_run({"group": {"members": members, "merged": merged,
+                                 "base": {"city": g_city, "area": g_area or None, "transport": TRANSPORT.get(g_transport or "")}}})
 
 # ----------------------------- layout -----------------------------
 col_main, col_trace = st.columns([3, 2], gap="large")
@@ -335,6 +377,8 @@ if ss.pending:
     payload, ss.pending = ss.pending, None
     day = ss.pop("pick_day", None) or sat
     ss.ctx = ToolContext(saturday=day)
+    if "group" in payload:
+        ss.ctx.members, ss.ctx.group_notes = payload["group"]["members"], payload["group"]["merged"]["notes"]
     ss.conv = new_conversation(ss.ctx)
     ss.conv.append({"role": "user", "content": user_message(payload)})
     ss.trace, ss.outcome, ss.plans, ss.view = [], None, [], None
