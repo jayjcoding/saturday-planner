@@ -72,6 +72,14 @@ def test_opening_hours_with_holidays_and_open_ended_times():
     assert saturday_hours('Mo-Su 10:00-22:00 "by appointment"') is None
 
 
+def test_opening_hours_with_commas_between_rules():
+    # OSM also separates rules with ", " (found in a live Kolkata run: Victoria Memorial was read as closed)
+    assert saturday_hours("Tu-Fr 10:00-18:00, Sa-Su 10:00-20:00, PH closed") == [(600, 1200)]
+    assert saturday_hours("Mo-Sa 09:00-17:00, Su off") == [(540, 1020)]       # was "unknown"
+    assert saturday_hours("Mo-Fr 09:00-17:00, Sa off") == []
+    assert saturday_hours("Sa,Su 10:00-13:00,14:00-18:00") == [(600, 780), (840, 1080)]  # commas inside lists stay
+
+
 def test_restated_assumptions_are_not_shown_twice():
     from agent.tools import _merge_assumptions
 

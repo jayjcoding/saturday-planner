@@ -41,6 +41,13 @@ def _day_spec_has_saturday(spec: str) -> bool:
     return False
 
 
+# Rules are separated by ";" and, in OSM's "additional rule" form, by "," before the next day list:
+# "Tu-Fr 10:00-18:00, Sa-Su 10:00-20:00, PH closed". A comma inside a day list ("Mo-Su,PH 08:00-22:00") or a time
+# list ("10:00-13:00,14:00-18:00") is not a rule break: only split after a time, "+", "off" or "closed".
+_NEXT_DAYS = r"(?=(?:Mo|Tu|We|Th|Fr|Sa|Su|PH|SH)\b)"
+RULE_SPLIT = re.compile(rf";|(?<=[\d+]),\s*{_NEXT_DAYS}|(?<=off),\s*{_NEXT_DAYS}|(?<=closed),\s*{_NEXT_DAYS}", re.I)
+
+
 def saturday_hours(oh: str | None) -> list[tuple[int, int]] | None:
     """Open intervals (minutes) on a Saturday, [] if closed, None if unknown/unparseable."""
     if not oh:
@@ -51,7 +58,7 @@ def saturday_hours(oh: str | None) -> list[tuple[int, int]] | None:
     result = None
     saw_day_rule = False
     sat_unreadable = False  # a rule covers Saturday but its times aren't in a format we read
-    for rule in oh.split(";"):
+    for rule in RULE_SPLIT.split(oh):
         rule = rule.strip()
         if not rule:
             continue

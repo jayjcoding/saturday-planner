@@ -53,7 +53,7 @@ The trade-off: features like memory stores, built-in tracing and many integratio
 | Geo / HTTP | `agent/geo.py` | Geocoding, weather, Overpass/Nominatim clients, 1-hour cache, Nominatim throttling |
 | Integrations | `agent/integrations.py` | OSRM routes, Wikipedia/Wikidata, air quality, Tavily, Google Maps links |
 | Config | `agent/config.py` | Reads keys from Streamlit secrets, env vars or `.env`; builds the ordered list of LLM routes |
-| Tests | `tests/` | 59 offline tests: scripted fake LLM, stubbed network |
+| Tests | `tests/` | 78 offline tests: scripted fake LLM, stubbed network |
 | Evals | `evals/run_evals.py` | 7 live scenarios against the real model, with property checks |
 
 ## 4. One request, step by step
@@ -218,7 +218,7 @@ LLMs are unreliable at exactly these things: clock arithmetic, distances, readin
 
 After acceptance, `submit_final_plan` replaces these with **real OSRM road times** and warns if a gap is tighter than the real route.
 
-**How opening hours are read** (`saturday_hours`, `planning.py:44`): handles the common OSM forms (`Mo-Su 09:00-21:00`, `Sa 10:00-14:00; Su off`, `24/7`, multiple ranges, holiday tags like `Mo-Su,PH 08:00-22:00`, open-ended `11:00+`). Anything it can't parse becomes *unknown*: a warning, never a false "closed". (An earlier version read `PH` day lists and `11:00+` as closed, which made the model re-plan around open cafés; found in a live run and fixed.)
+**How opening hours are read** (`saturday_hours`, `planning.py:44`): handles the common OSM forms (`Mo-Su 09:00-21:00`, `Sa 10:00-14:00; Su off`, `24/7`, multiple ranges, holiday tags like `Mo-Su,PH 08:00-22:00`, open-ended `11:00+`, and rules separated by commas as well as semicolons, e.g. `Tu-Fr 10:00-18:00, Sa-Su 10:00-20:00, PH closed`). Anything it can't parse becomes *unknown*: a warning, never a false "closed". (An earlier version read `PH` day lists and `11:00+` as closed, which made the model re-plan around open cafés; and comma-separated rules as one rule, which marked Victoria Memorial in Kolkata closed on a Saturday. Both found in live runs and fixed.)
 
 ### The validate → reject → fix loop
 
@@ -357,7 +357,7 @@ Not on by default in the hosted app (the fetch server isn't in the image, and fe
 
 ## 13. Testing and evaluation
 
-### Offline regression tests (`tests/`, 77 tests, about 2s)
+### Offline regression tests (`tests/`, 78 tests, about 2s)
 
 A **regression test** re-checks behaviour that already works, so a later change can't silently break it. These tests run with **no network and no real LLM**:
 
