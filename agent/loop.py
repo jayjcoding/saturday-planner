@@ -241,7 +241,7 @@ def run_agent(settings: Settings, ctx: ToolContext, messages: list[dict], emit: 
     Returns {"type": "plan" | "clarify" | "error", ...}.
     """
     if not settings.api_key:
-        return {"type": "error", "message": "No LLM API key configured. Set LLM_API_KEY (or GROQ_API_KEY) in secrets or .env."}
+        return {"type": "error", "message": "No LLM API key configured. Set DEEPSEEK_API_KEY (or LLM_API_KEY / GROQ_API_KEY) in the host's environment, secrets or .env."}
     ctx.tavily_key = settings.tavily_api_key
     ctx.rejected_submissions = 0
     ctx.validations = 0
